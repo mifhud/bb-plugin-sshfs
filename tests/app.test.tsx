@@ -4,11 +4,22 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import type * as SdkApp from "@get-bb/plugin-sdk/app";
 import { rpcContract } from "../contract";
 import type { FsEntry } from "../contract";
 import { RemoteFileEditor } from "../components/file-editor";
 import { getDirtyDraft, resetDraftStore, setDirtyDraft } from "../components/draft-store";
 import { resetSessionStore } from "../components/session-store";
+
+// The host download path (export) is mocked: the page reports success and
+// tests read the blob to verify the exported JSON.
+const { saveFileMock } = vi.hoisted(() => ({
+  saveFileMock: vi.fn(async (_request: { fileName: string; blob: Blob }) => "started" as const),
+}));
+vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
+  const actual = await importOriginal<typeof SdkApp>();
+  return { ...actual, experimental_saveFile: saveFileMock };
+});
 
 const app = await loadPluginApp(() => import("../app"));
 
@@ -73,6 +84,8 @@ describe("SSH FS page", () => {
         rpc: {
           configs_list: () => ({ configs: [{ ...PROD_VIEW, connected }] }),
           configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
           secrets_set: neverCalled,
           settings_get: () => ({ sessionRememberSeconds: 600 }),
           mounts_connect: ({ name }: { name: string }) => {
@@ -89,6 +102,9 @@ describe("SSH FS page", () => {
           fs_delete: neverCalled,
           fs_rename: neverCalled,
           terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
           terminal_write: neverCalled,
           terminal_resize: neverCalled,
           terminal_close: neverCalled,
@@ -119,6 +135,8 @@ describe("SSH FS page", () => {
             ],
           }),
           configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
           secrets_set: neverCalled,
           settings_get: () => ({ sessionRememberSeconds: 600 }),
           mounts_connect: neverCalled,
@@ -134,6 +152,9 @@ describe("SSH FS page", () => {
           fs_delete: neverCalled,
           fs_rename: neverCalled,
           terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
           terminal_write: neverCalled,
           terminal_resize: neverCalled,
           terminal_close: neverCalled,
@@ -155,6 +176,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -178,6 +201,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -207,6 +233,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -235,6 +263,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -269,6 +300,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -285,6 +318,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -324,6 +360,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -344,6 +382,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -375,6 +416,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: ({ name }: { name: string }) => {
@@ -391,6 +434,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -423,6 +469,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: ({ name }: { name: string }) => {
@@ -442,6 +490,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -482,6 +533,8 @@ describe("SSH FS page", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: () => {
@@ -508,6 +561,9 @@ describe("SSH FS page", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -553,6 +609,8 @@ describe("SSH FS page", () => {
         rpc: {
           configs_list: () => ({ configs: [] }),
           configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
           secrets_set: neverCalled,
           settings_get: () => ({ sessionRememberSeconds: 600 }),
           mounts_connect: neverCalled,
@@ -565,6 +623,9 @@ describe("SSH FS page", () => {
           fs_delete: neverCalled,
           fs_rename: neverCalled,
           terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
           terminal_write: neverCalled,
           terminal_resize: neverCalled,
           terminal_close: neverCalled,
@@ -572,6 +633,169 @@ describe("SSH FS page", () => {
       },
     );
     await slot.findByText(/No SSH FS configs yet/);
+    slot.lifecycle.unmount();
+  });
+
+  it("exports configs as a JSON file without secrets or view fields", async () => {
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW, hasPassword: true }] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: async () =>
+            JSON.stringify({ version: 1, configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app" }] }),
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: neverCalled,
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+    await slot.findByText("prod");
+
+    fireEvent.click(screen.getByRole("button", { name: "Export configs" }));
+    await waitFor(() => expect(saveFileMock).toHaveBeenCalledTimes(1));
+    const request = saveFileMock.mock.calls[0]![0];
+    expect(request.fileName).toBe("sshfs-connections.json");
+    // jsdom's Blob has no .text(); read through FileReader instead.
+    const blobText = (blob: Blob) => {
+      const { promise, resolve, reject } = Promise.withResolvers<string>();
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+      return promise;
+    };
+    const exported = JSON.parse(await blobText(request.blob));
+    expect(exported).toEqual({
+      version: 1,
+      configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app" }],
+    });
+    slot.lifecycle.unmount();
+  });
+
+  it("export file carries saved passwords", async () => {
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW, hasPassword: true }] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: async () =>
+            JSON.stringify({
+              version: 1,
+              configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app", secrets: { password: "s3cret" } }],
+            }),
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: neverCalled,
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+    await slot.findByText("prod");
+    fireEvent.click(screen.getByRole("button", { name: "Export configs" }));
+    await waitFor(() => expect(saveFileMock).toHaveBeenCalledTimes(1));
+    const request = saveFileMock.mock.calls[0]![0];
+    const blobText = (blob: Blob) => new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+    expect(JSON.parse(await blobText(request.blob))).toEqual({
+      version: 1,
+      configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app", secrets: { password: "s3cret" } }],
+    });
+    slot.lifecycle.unmount();
+  });
+
+  it("imports configs from pasted JSON (upsert on the server)", async () => {
+    const imported: Array<{ configs: Array<{ name: string; host: string }> }> = [];
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW }] }),
+          configs_save: neverCalled,
+          configs_import: async ({ configs }) => {
+            imported.push({ configs });
+            return { added: 1, updated: 0, configs: [] };
+          },
+          configs_export: async () => JSON.stringify({ version: 1, configs: [] }),
+
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: neverCalled,
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+    await slot.findByText("prod");
+
+    fireEvent.click(screen.getByRole("button", { name: "Import configs" }));
+    fireEvent.change(await screen.findByLabelText("Connection JSON"), {
+      target: {
+        value: JSON.stringify({
+          version: 1,
+          configs: [{ name: "dev", host: "dev.example.com" }],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() =>
+      expect(imported).toEqual([{ configs: [{ name: "dev", host: "dev.example.com" }] }]),
+    );
     slot.lifecycle.unmount();
   });
 });
@@ -583,6 +807,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -608,6 +834,9 @@ describe("SSH FS browser", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -653,6 +882,8 @@ describe("SSH FS browser", () => {
         configs: [{ ...PROD_VIEW, connected: true }],
       }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -671,6 +902,9 @@ describe("SSH FS browser", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -705,6 +939,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -726,6 +962,9 @@ describe("SSH FS browser", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -756,6 +995,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -778,6 +1019,9 @@ describe("SSH FS browser", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -812,6 +1056,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -845,6 +1091,9 @@ describe("SSH FS browser", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -883,6 +1132,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -904,6 +1155,9 @@ describe("SSH FS browser", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -939,6 +1193,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -960,6 +1216,9 @@ describe("SSH FS browser", () => {
         return { renamed: true };
       },
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -994,6 +1253,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -1026,6 +1287,9 @@ describe("SSH FS browser", () => {
         return { renamed: true };
       },
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -1064,6 +1328,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -1085,6 +1351,9 @@ describe("SSH FS browser", () => {
       },
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -1112,6 +1381,8 @@ describe("SSH FS browser", () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: () => ({ sessionRememberSeconds: 600 }),
       mounts_connect: neverCalled,
@@ -1144,6 +1415,9 @@ describe("SSH FS browser", () => {
       },
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -1184,6 +1458,8 @@ describe("Remote file editor", () => {
         rpc: {
           configs_list: neverCalled,
           configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
           secrets_set: neverCalled,
           settings_get: neverCalled,
           mounts_connect: neverCalled,
@@ -1205,6 +1481,9 @@ describe("Remote file editor", () => {
           fs_delete: neverCalled,
           fs_rename: neverCalled,
           terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
           terminal_write: neverCalled,
           terminal_resize: neverCalled,
           terminal_close: neverCalled,
@@ -1228,6 +1507,8 @@ describe("Remote file editor", () => {
     const rpc = {
       configs_list: neverCalled,
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: neverCalled,
       mounts_connect: neverCalled,
@@ -1246,6 +1527,9 @@ describe("Remote file editor", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -1286,6 +1570,8 @@ describe("Remote file editor", () => {
         rpc: {
           configs_list: neverCalled,
           configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
           secrets_set: neverCalled,
           settings_get: neverCalled,
           mounts_connect: neverCalled,
@@ -1304,6 +1590,9 @@ describe("Remote file editor", () => {
           fs_delete: neverCalled,
           fs_rename: neverCalled,
           terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
           terminal_write: neverCalled,
           terminal_resize: neverCalled,
           terminal_close: neverCalled,
@@ -1319,6 +1608,8 @@ describe("Remote file editor", () => {
     const rpc = {
       configs_list: neverCalled,
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: neverCalled,
       mounts_connect: neverCalled,
@@ -1337,6 +1628,9 @@ describe("Remote file editor", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -1394,6 +1688,8 @@ describe("Remote file editor", () => {
     const rpc = {
       configs_list: neverCalled,
       configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
       secrets_set: neverCalled,
       settings_get: neverCalled,
       mounts_connect: neverCalled,
@@ -1412,6 +1708,9 @@ describe("Remote file editor", () => {
       fs_delete: neverCalled,
       fs_rename: neverCalled,
       terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
       terminal_write: neverCalled,
       terminal_resize: neverCalled,
       terminal_close: neverCalled,
@@ -1467,6 +1766,8 @@ describe("Remote file editor", () => {
           rpc: {
             configs_list: neverCalled,
             configs_save: neverCalled,
+            configs_import: neverCalled,
+            configs_export: neverCalled,
             secrets_set: neverCalled,
             settings_get: neverCalled,
             mounts_connect: neverCalled,
@@ -1485,6 +1786,9 @@ describe("Remote file editor", () => {
             fs_delete: neverCalled,
             fs_rename: neverCalled,
             terminal_open: neverCalled,
+            tmux_list: neverCalled,
+            tmux_create: neverCalled,
+            tmux_delete: neverCalled,
             terminal_write: neverCalled,
             terminal_resize: neverCalled,
             terminal_close: neverCalled,
@@ -1551,6 +1855,8 @@ describe("Remote file editor", () => {
           rpc: {
             configs_list: neverCalled,
             configs_save: neverCalled,
+            configs_import: neverCalled,
+            configs_export: neverCalled,
             secrets_set: neverCalled,
             settings_get: neverCalled,
             mounts_connect: neverCalled,
@@ -1569,6 +1875,9 @@ describe("Remote file editor", () => {
             fs_delete: neverCalled,
             fs_rename: neverCalled,
             terminal_open: neverCalled,
+            tmux_list: neverCalled,
+            tmux_create: neverCalled,
+            tmux_delete: neverCalled,
             terminal_write: neverCalled,
             terminal_resize: neverCalled,
             terminal_close: neverCalled,
@@ -1661,6 +1970,8 @@ describe("Remote file editor", () => {
         rpc: {
           configs_list: neverCalled,
           configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
           secrets_set: neverCalled,
           settings_get: neverCalled,
           mounts_connect: neverCalled,
@@ -1679,6 +1990,9 @@ describe("Remote file editor", () => {
           fs_delete: neverCalled,
           fs_rename: neverCalled,
           terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
           terminal_write: neverCalled,
           terminal_resize: neverCalled,
           terminal_close: neverCalled,

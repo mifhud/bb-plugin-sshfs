@@ -2,16 +2,22 @@
 // browser on the right. Configuration is stored in the plugin's `configs`
 // setting (JSON); secrets stay server-side.
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { experimental_saveFile, experimental_useAppPanel, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../server";
-import { type ConfigView, type SshFsConfig, SSHF_CHANGED } from "../contract";
+import { type ConfigView, type SshFsConfig, type TmuxSession, SSHF_CHANGED } from "../contract";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { RemoteBrowser } from "./remote-browser";
 import { ConfigDialog, type PasswordAction } from "./config-dialog";
 import { ConfirmDialog } from "./confirm-dialog";
+import { ImportDialog } from "./import-dialog";
+import type { ConnectionEntry } from "../lib/connection-file";
+import { tmuxSessionNameForHost } from "../lib/tmux";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   expireStaleSessions,
   getLastSelectedMount,
@@ -50,12 +56,84 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [busyName, setBusyName] = useState<string | null>(null);
   const [testingName, setTestingName] = useState<string | null>(null);
+  // Per-mount tmux session state: sessions on the host and per-mount loading flag.
+  const [tmuxSessions, setTmuxSessions] = useState<Record<string, TmuxSession[]>>({});
+  const [tmuxLoading, setTmuxLoading] = useState<Record<string, boolean>>({});
+  const [tmuxCreate, setTmuxCreate] = useState<{ mount: string; initial: string } | null>(null);
+  const [tmuxDelete, setTmuxDelete] = useState<{ mount: string; session: string } | null>(null);
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ConfigView | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => loadBoolean("panelOpen", true));
   const [panelWidth, setPanelWidth] = useState(() => loadNumber("panelWidth", 288));
   const [rememberSeconds, setRememberSeconds] = useState(600);
   const autoReconnectAttempts = useRef(new Set<string>());
+  const panel = experimental_useAppPanel();
+  // tmux default session name derives from the mount's host (dots -> underscores).
+  const defaultTmuxName = (name: string) => {
+    const config = configs?.find((candidate) => candidate.name === name);
+    return config === undefined ? "" : tmuxSessionNameForHost(config.host);
+  };
+  
+  const loadTmuxSessions = useCallback(
+    async (name: string) => {
+      setTmuxLoading((s) => ({ ...s, [name]: true }));
+      try {
+        const { sessions } = await rpc.call("tmux_list", { name });
+        setTmuxSessions((s) => ({ ...s, [name]: sessions ?? [] }));
+      } catch {
+        setTmuxSessions((s) => ({ ...s, [name]: [] }));
+      } finally {
+        setTmuxLoading((s) => ({ ...s, [name]: false }));
+      }
+    },
+    [rpc],
+  );
+  
+  const openTmuxPanel = useCallback(
+    (sessionName: string) => {
+      panel.experimental_openTab({
+        surface: { kind: "current" },
+        tab: {
+          id: "terminal",
+          context: { kind: "nav-panel", panelId: "sshfs" },
+          availability: "action",
+        },
+        params: { mount: selected ?? "", path: "", tmuxSession: sessionName },
+        title: `tmux: ${sessionName}`,
+      });
+    },
+    [panel, selected],
+  );
+  
+  const createTmuxSession = useCallback(
+    async (name: string, sessionName: string) => {
+      try {
+        await rpc.call("tmux_create", { name, session: sessionName });
+        await loadTmuxSessions(name);
+        toast.success(`tmux session "${sessionName}" created`);
+      } catch (cause) {
+        toast.error(`Failed to create tmux session: ${errorMessage(cause)}`);
+      }
+    },
+    [rpc, loadTmuxSessions, toast],
+  );
+  
+  const deleteTmuxSession = useCallback(
+    async (name: string, sessionName: string) => {
+      try {
+        await rpc.call("tmux_delete", { name, session: sessionName });
+        await loadTmuxSessions(name);
+        toast.success(`tmux session "${sessionName}" deleted`);
+      } catch (cause) {
+        toast.error(`Failed to delete tmux session: ${errorMessage(cause)}`);
+      }
+    },
+    [rpc, loadTmuxSessions, toast],
+  );
+  
+  const sessionTitle = (session: TmuxSession) =>
+    `${session.name}${session.attached ? " (attached)" : ""}`;
 
   // Session policy: how long a mount's connection is remembered for restore.
   useEffect(() => {
@@ -138,6 +216,12 @@ export function SshFsPage({ subPath }: { subPath: string }) {
 
   const selectedConfig = configs?.find((config) => config.name === selected) ?? null;
   const connectedTabs = configs === null ? [] : configs.filter((config) => config.connected);
+
+  // Load tmux sessions for the selected connected mount.
+  useEffect(() => {
+    if (selected === null || selectedConfig === null || !selectedConfig.connected) return;
+    void loadTmuxSessions(selected);
+  }, [selectedConfig, selected, loadTmuxSessions]);
 
   // Pointer-driven resize of the mounts panel (clamped, no layout thrash).
   const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -243,6 +327,34 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     }
   };
 
+  // Download every config plus its saved password/passphrase as a JSON file.
+  // The export is server-side because only the server holds secrets; the file
+  // contains plaintext credentials, so it is a credentials file.
+  const exportConfigs = async () => {
+    if (configs === null) return;
+    try {
+      const json = await rpc.call("configs_export", null);
+      const outcome = await experimental_saveFile({
+        fileName: "sshfs-connections.json",
+        blob: new Blob([json], { type: "application/json" }),
+      });
+      if (outcome === "failed") toast.error("Export failed");
+      else toast.success(`Exported ${configs.length} config${configs.length === 1 ? "" : "s"}`);
+    } catch (cause) {
+      toast.error(`Export failed: ${errorMessage(cause)}`);
+    }
+  };
+
+  const handleImport = async (incoming: ConnectionEntry[]) => {
+    const result = await rpc.call("configs_import", { configs: incoming });
+    setImportOpen(false);
+    const total = result.added + result.updated;
+    toast.success(`Imported ${total} config${total === 1 ? "" : "s"} (${result.added} added, ${result.updated} updated)`);
+    await reload();
+  };
+
+
+
   return (
     <div className="flex h-full min-h-0">
       {/* Mount list (collapsible + resizable) */}
@@ -263,6 +375,26 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             >
               <Icon name="Plus" className="size-3.5" />
               Add
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label="Export configs"
+              title="Export configs as JSON"
+              onClick={() => void exportConfigs()}
+            >
+              <Icon name="Download" className="size-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label="Import configs"
+              title="Import configs from JSON"
+              onClick={() => setImportOpen(true)}
+            >
+              <Icon name="Upload" className="size-3.5" />
             </Button>
             <Button
               variant="ghost"
@@ -294,6 +426,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             <ul className="space-y-1">
               {configs.map((config) => {
                 const active = selected === config.name;
+                const sessions = tmuxSessions[config.name] ?? [];
                 const busy = busyName === config.name;
                 return (
                   <li
@@ -325,58 +458,121 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                         </span>
                       </span>
                     </button>
-                    <div className="mt-1.5 flex items-center gap-1">
-                      <Button
-                        variant={config.connected ? "outline" : "default"}
-                        size="sm"
-                        className="h-6 flex-1 text-xs"
-                        disabled={busy}
-                        onClick={() => {
-                          if (config.connected) void disconnect(config.name);
-                          else void connect(config.name);
-                        }}
-                      >
-                        {busy
-                          ? "…"
-                          : config.connected
-                            ? "Disconnect"
-                            : "Connect"}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        disabled={testingName === config.name}
-                        aria-label={`Test ${config.name}`}
-                        onClick={() => void testConnection(config.name)}
-                      >
-                        <Icon
-                          name="Plug02"
-                          className={cn(
-                            "size-3.5 text-muted-foreground",
-                            testingName === config.name && "animate-pulse text-foreground",
-                          )}
-                        />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        aria-label={`Edit ${config.name}`}
-                        onClick={() => setConfigDialog({ mode: "edit", config })}
-                      >
-                        <Icon name="EditFile" className="size-3.5 text-muted-foreground" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 text-muted-foreground hover:text-destructive"
-                        aria-label={`Delete ${config.name}`}
-                        onClick={() => setConfirmDelete(config)}
-                      >
-                        <Icon name="Trash2" className="size-3.5" />
-                      </Button>
+                    <div className="mt-1.5 rounded-md border border-input bg-background p-2">
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant={config.connected ? "outline" : "default"}
+                          size="sm"
+                          className="h-6 flex-1 text-xs"
+                          disabled={busy}
+                          onClick={() => {
+                            if (config.connected) void disconnect(config.name);
+                            else void connect(config.name);
+                          }}
+                        >
+                          {busy
+                            ? "…"
+                            : config.connected
+                              ? "Disconnect"
+                              : "Connect"}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7"
+                          disabled={testingName === config.name}
+                          aria-label={`Test ${config.name}`}
+                          onClick={() => void testConnection(config.name)}
+                        >
+                          <Icon
+                            name="Plug02"
+                            className={cn(
+                              "size-3.5 text-muted-foreground",
+                              testingName === config.name && "animate-pulse text-foreground",
+                            )}
+                          />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7"
+                          aria-label={`Edit ${config.name}`}
+                          onClick={() => setConfigDialog({ mode: "edit", config })}
+                        >
+                          <Icon name="EditFile" className="size-3.5 text-muted-foreground" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 text-muted-foreground hover:text-destructive"
+                          aria-label={`Delete ${config.name}`}
+                          onClick={() => setConfirmDelete(config)}
+                        >
+                          <Icon name="Trash2" className="size-3.5" />
+                        </Button>
+                      </div>
                     </div>
+                    {config.connected && (
+                      <div className="mt-1.5 rounded-md border border-input bg-background p-2">
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-muted-foreground">Tmux sessions</span>
+                            <span className="flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-xs">
+                              <span className="font-medium">{sessions.length}</span>
+                              <span className="text-muted-foreground">active</span>
+                            </span>
+                          </div>
+                          <Button
+                            size="icon"
+                            className="size-7"
+                            aria-label={`New tmux session for ${config.name}`}
+                            onClick={() =>
+                              setTmuxCreate({ mount: config.name, initial: defaultTmuxName(config.name) })
+                            }
+                          >
+                            <Icon name="Plus" className="size-3.5" />
+                          </Button>
+                        </div>
+                        {sessions.length === 0 ? (
+                          <p className="text-muted-foreground text-xs">No tmux sessions</p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {sessions.map((session) => (
+                              <li
+                                key={session.name}
+                                className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-accent/50"
+                              >
+                                <button
+                                  type="button"
+                                  className="flex items-center gap-2 text-left w-full min-w-0"
+                                  onClick={() => void openTmuxPanel(session.name)}
+                                >
+                                  <Icon name="Square" className="size-3.5" />
+                                  <span className="truncate text-xs">{session.name}</span>
+                                  <span className="text-xs text-muted-foreground">
+                                    {session.windows} window{session.windows === 1 ? "" : "s"}
+                                  </span>
+                                  {session.attached && (
+                                    <span className="text-xs bg-emerald-500/10 text-emerald-700 rounded px-1">
+                                      attached
+                                    </span>
+                                  )}
+                                </button>
+                                <Button
+                                  variant="destructive"
+                                  size="icon"
+                                  className="size-6"
+                                  aria-label={`Delete tmux session "${session.name}"`}
+                                  onClick={() => setTmuxDelete({ mount: config.name, session: session.name })}
+                                >
+                                  <Icon name="Trash2" className="size-3" />
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -481,6 +677,11 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         onClose={() => setConfigDialog(null)}
         onSave={saveConfig}
       />
+      <ImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImport={handleImport}
+      />
       <ConfirmDialog
         open={confirmDelete !== null}
         title={`Remove ${confirmDelete?.name ?? ""}?`}
@@ -488,6 +689,29 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         confirmLabel="Remove"
         onConfirm={() => void deleteConfig()}
         onClose={() => setConfirmDelete(null)}
+      />
+      <TmuxCreateDialog
+        open={tmuxCreate !== null}
+        mount={tmuxCreate?.mount ?? ""}
+        initial={tmuxCreate?.initial ?? ""}
+        onClose={() => setTmuxCreate(null)}
+        onCreate={async (mount: string, name: string) => {
+          setTmuxCreate(null);
+          await createTmuxSession(mount, name);
+        }}
+      />
+      <ConfirmDialog
+        open={tmuxDelete !== null}
+        title={`Delete tmux session "${tmuxDelete?.session ?? ""}"?`}
+        description="This kills the tmux session on the remote host. Processes inside tmux keep running; only the session is destroyed."
+        confirmLabel="Delete"
+        onConfirm={() => {
+          const target = tmuxDelete;
+          if (target === null) return;
+          setTmuxDelete(null);
+          void deleteTmuxSession(target.mount, target.session);
+        }}
+        onClose={() => setTmuxDelete(null)}
       />
     </div>
   );
@@ -516,4 +740,65 @@ function loadBoolean(key: string, fallback: boolean): boolean {
   } catch {
     return fallback;
   }
+}
+ 
+function TmuxCreateDialog({
+  open,
+  mount,
+  initial,
+  onClose,
+  onCreate,
+}: {
+  open: boolean;
+  mount: string;
+  initial: string;
+  onClose: () => void;
+  onCreate: (mount: string, name: string) => void | Promise<void>;
+}) {
+  const [name, setName] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setName(initial);
+  }, [open, initial]);
+  const submit = () => {
+    const trimmed = name.trim();
+    if (trimmed === "") return;
+    setBusy(true);
+    void Promise.resolve(onCreate(mount, trimmed)).finally(() => setBusy(false));
+  };
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>New tmux session</DialogTitle>
+          <DialogDescription>
+            Create a tmux session for mount "{mount}". The name becomes the tmux
+            session name used by terminal tabs and the sidebar list.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="py-2">
+          <Label htmlFor="tmux-session-name">Session name</Label>
+          <Input
+            id="tmux-session-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") submit();
+            }}
+            placeholder="tmux session name"
+            className="mt-1"
+            autoFocus
+          />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={busy || name.trim() === ""}>
+            {busy ? "Creating…" : "Create"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

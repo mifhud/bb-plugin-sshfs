@@ -1,6 +1,9 @@
 // Factory-level tests: settings/RPC wiring and CLI surfaces through the
 // official fake plugin host. Live SSH/SFTP behavior lives in sftp.test.ts
 // and is exercised end-to-end by the smoke script.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createFakePluginHost,
@@ -149,11 +152,89 @@ describe("RPC", () => {
     ).rejects.toThrow(/escapes the mount root/);
   });
 
+  it("imports configs as an upsert merge and reports counts", async () => {
+    const { harness } = await setup({ configs: JSON.stringify([makeConfig()]) });
+    const result = await callRpc<{ added: number; updated: number; configs: ConfigView[] }>(
+      harness,
+      "configs_import",
+      {
+        configs: [
+          makeConfig({ host: "new.example.com" }),
+          makeConfig({ name: "dev", host: "dev.example.com" }),
+        ],
+      },
+    );
+    expect(result.added).toBe(1);
+    expect(result.updated).toBe(1);
+    const listed = await callRpc<ConfigsResult>(harness, "configs_list", null);
+    expect(listed.configs.map((config) => config.name)).toEqual(["prod", "dev"]);
+    expect(listed.configs[0]?.host).toBe("new.example.com");
+    expect(harness.realtimeSignals.some((signal) => signal.channel === "sshfs-changed")).toBe(true);
+  });
+
+  it("rejects duplicate names and the config cap on import", async () => {
+    const { harness } = await setup();
+    await expect(
+      harness.behavior.callRpc("configs_import", {
+        configs: [makeConfig(), makeConfig()],
+      }),
+    ).rejects.toThrow(/Duplicate config name "prod"/);
+
+    const full = await setup({
+      configs: JSON.stringify(
+        Array.from({ length: 64 }, (_, i) => makeConfig({ name: `c${i}`, host: "x" })),
+      ),
+    });
+    await expect(
+      full.harness.behavior.callRpc("configs_import", {
+        configs: [makeConfig({ name: "extra" })],
+      }),
+    ).rejects.toThrow(/64 config limit/);
+  });
+
+  it("exports configs with their saved passwords", async () => {
+    const { harness } = await setup({
+      configs: JSON.stringify([makeConfig()]),
+      secrets: JSON.stringify({ prod: { password: "s3cret", passphrase: "ph" } }),
+    });
+    const json = await callRpc<string>(harness, "configs_export", null);
+    expect(JSON.parse(json)).toEqual({
+      version: 1,
+      configs: [{ ...makeConfig(), secrets: { password: "s3cret", passphrase: "ph" } }],
+    });
+  });
+
+  it("imports saved passwords and persists them", async () => {
+    const { harness } = await setup({
+      configs: JSON.stringify([makeConfig(), makeConfig({ name: "dev", host: "dev.example.com" })]),
+      secrets: JSON.stringify({ prod: { password: "old" } }),
+    });
+    const result = await callRpc<{ added: number; updated: number; configs: ConfigView[] }>(
+      harness,
+      "configs_import",
+      {
+        configs: [
+          makeConfig({ secrets: { password: "new" } }),
+          makeConfig({ name: "dev", host: "dev.example.com" }),
+        ],
+      },
+    );
+    expect(result.added).toBe(0);
+    expect(result.updated).toBe(2);
+    const listed = await callRpc<ConfigsResult>(harness, "configs_list", null);
+    expect(listed.configs.find((config) => config.name === "prod")?.hasPassword).toBe(true);
+    expect(listed.configs.find((config) => config.name === "dev")?.hasPassword).toBe(false);
+    // The secret setting was actually written: re-export carries the new value.
+    const reexported = JSON.parse(await callRpc<string>(harness, "configs_export", null));
+    expect(reexported.configs[0]?.secrets).toEqual({ password: "new" });
+  });
+
   it("declares the expected methods", () => {
     expect(Object.keys(rpcContract)).toEqual(
       expect.arrayContaining([
         "configs_list",
         "configs_save",
+        "configs_export",
         "secrets_set",
         "settings_get",
         "mounts_connect",
@@ -211,5 +292,66 @@ describe("CLI", () => {
     const result = await harness.behavior.runCli(["disconnect", "nope"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("was not connected");
+  });
+
+  it("exports configs with secrets as JSON and imports them back as updates", async () => {
+    const { harness } = await setup({
+      configs: JSON.stringify([makeConfig()]),
+      secrets: JSON.stringify({ prod: { password: "s3cret" } }),
+    });
+    const exported = await harness.behavior.runCli(["export"]);
+    expect(exported.exitCode).toBe(0);
+    expect(JSON.parse(exported.stdout)).toEqual({
+      version: 1,
+      configs: [{ ...makeConfig(), secrets: { password: "s3cret" } }],
+    });
+
+    const dir = mkdtempSync(join(tmpdir(), "sshfs-import-"));
+    const path = join(dir, "connections.json");
+    writeFileSync(path, exported.stdout, "utf8");
+    try {
+      const merged = await harness.behavior.runCli(["import", path]);
+      expect(merged.exitCode).toBe(0);
+      expect(merged.stdout).toMatch(/Imported 1 configs \(0 added, 1 updated\)/);
+      const reexported = await harness.behavior.runCli(["export"]);
+      expect(JSON.parse(reexported.stdout)).toEqual({
+        version: 1,
+        configs: [{ ...makeConfig(), secrets: { password: "s3cret" } }],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("imports new configs (view fields stripped) and rejects bad files", async () => {
+    const { harness } = await setup({ configs: JSON.stringify([makeConfig()]) });
+    const dir = mkdtempSync(join(tmpdir(), "sshfs-import-"));
+    const good = join(dir, "good.json");
+    writeFileSync(
+      good,
+      JSON.stringify({
+        version: 1,
+        configs: [
+          makeConfig(),
+          makeConfig({ name: "dev", host: "dev.example.com", connected: true, hasPassword: true }),
+        ],
+      }),
+      "utf8",
+    );
+    const bad = join(dir, "bad.json");
+    writeFileSync(bad, "not json", "utf8");
+    try {
+      const imported = await harness.behavior.runCli(["import", good]);
+      expect(imported.exitCode).toBe(0);
+      expect(imported.stdout).toMatch(/Imported 2 configs \(1 added, 1 updated\)/);
+      const listed = await callRpc<ConfigsResult>(harness, "configs_list", null);
+      expect(listed.configs).toHaveLength(2);
+
+      const rejected = await harness.behavior.runCli(["import", bad]);
+      expect(rejected.exitCode).toBe(1);
+      expect(rejected.stderr).toMatch(/Not valid JSON/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

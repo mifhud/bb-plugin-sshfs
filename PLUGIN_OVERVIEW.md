@@ -16,11 +16,16 @@ browse, open, edit, and save files on a remote server as if they were local.
 - **SSH FS page** (sidebar → SSH FS): mount list with live connection state,
   and a breadcrumb file browser over SFTP — dirs navigate, files open in an
   editor tab, with new file / new folder / rename / delete and refresh.
+  Export/Import buttons (next to Add) move configs between installs as a
+  JSON file — saved passwords and key passphrases travel inside the file,
+  so treat exports like credentials files.
 - **Remote file editor**: loads over RPC+SFTP, tracks unsaved changes, saves
   back with Save or Ctrl/Cmd+S; binary and oversized (> 4 MiB) files are
   refused with an explanation.
 - **`bb sshfs` CLI**: `list`, `connect`, `disconnect`, `ls`, `cat`, `write`,
-  `mkdir`, `rm`, `mv` — the same connection pool as the UI.
+  `mkdir`, `rm`, `mv`, plus `export` (configs + secrets as JSON to stdout or a file)
+  and `import <file|->` (merge, same names replace) — the same connection
+  pool as the UI.
 - **Connection reuse + idle close**: one SSH connection per config shared
   across UI and CLI; idle connections close after `idleTimeoutSeconds`
   (default 60 s) and reconnect on the next operation.

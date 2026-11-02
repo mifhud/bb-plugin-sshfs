@@ -36,7 +36,41 @@ password (or clears one) through a dedicated RPC, and the CLI does the same:
 bb plugin config sshfs set secrets '{"prod":{"password":"…","passphrase":"…"}}'
 ```
 
-## 3. Browse and edit
+## 3. Export and import configs
+
+The **SSH FS** page's mounts header has **Export** and **Import** buttons
+(next to **Add**). Export downloads `sshfs-connections.json`; Import accepts
+that file (or pasted JSON) and merges it in — configs with the same name are
+replaced, new ones are added.
+
+> [!WARNING]
+> The export file contains **plaintext passwords and key passphrases**
+>(`"secrets"` inside each config row). Treat it like a credentials file:
+share it only through a secure channel and delete it when done.
+
+The file is a JSON envelope:
+
+```json
+{
+  "version": 1,
+  "configs": [
+    { "name": "prod", "host": "10.0.0.5", "user": "deploy", "root": "/srv/app",
+      "secrets": { "password": "…", "passphrase": "…" } }
+  ]
+}
+```
+
+The CLI covers the same feature headlessly:
+
+```sh
+bb sshfs export                 # print the config JSON incl. secrets (or: > sshfs-connections.json)
+bb sshfs import sshfs-connections.json   # merge; same names replace
+bb sshfs import -               # read the JSON from stdin
+```
+
+`bb sshfs list --json` output is accepted as an import too.
+
+## 4. Browse and edit
 
 - Open **SSH FS** in the sidebar, click **Connect** on a mount, and browse the
   remote tree with breadcrumbs: the **>** chevron expands/collapses a folder
@@ -65,6 +99,8 @@ bb plugin config sshfs set secrets '{"prod":{"password":"…","passphrase":"…"
 
 ```sh
 bb sshfs list                 # configs + connection state
+bb sshfs export                 # configs + secrets as JSON (stdout)
+bb sshfs import file.json     # merge configs from an exported file (secrets included)
 bb sshfs connect prod         # open the SSH connection
 bb sshfs test prod            # verify auth + SFTP + root, then close
 bb sshfs ls prod src          # list (root-relative)

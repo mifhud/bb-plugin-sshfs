@@ -3,6 +3,7 @@
 // (reused across UI and CLI), idle-closed; all file paths are relative to the
 // config's root, traversal is refused.
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import {
   CLI_LIST_MAX_ENTRIES,
@@ -21,7 +22,15 @@ import {
   sshConnectConfig,
   validateConfigs,
 } from "./lib/config";
+import {
+  encodeConnectionFile,
+  mergeConfigLists,
+  parseConnectionFile,
+  stripConfigView,
+  type ConnectionEntry,
+} from "./lib/connection-file";
 import { isBinaryBuffer, resolveRemote } from "./lib/paths";
+import { parseTmuxList, shellQuote, tmuxSessionNameForHost } from "./lib/tmux";
 import { ShellChannel, SftpManager, type MountInfo, type SftpSession } from "./lib/sftp";
 
 export { rpcContract } from "./contract";
@@ -207,6 +216,45 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     return new Date(mtimeMs).toISOString().slice(0, 16).replace("T", " ");
   }
 
+  /** Validate + merge an imported list into the stored configs, upserting by
+   * name (same name replaces, new names append). Persists both the `configs`
+   * and `secrets` settings and returns counts.
+   */
+  async function applyConfigs(incoming: ConnectionEntry[]): Promise<{
+    added: number;
+    updated: number;
+    configs: ConfigView[];
+  }> {
+    const state = await loadState();
+    const nextSecrets: ConfigSecrets = { ...state.secrets };
+    const clean: SshFsConfig[] = [];
+    for (const entry of incoming) {
+      clean.push(stripConfigView(entry));
+      const secret = entry.secrets;
+      if (secret !== undefined) {
+        const before = nextSecrets[entry.name] ?? {};
+        nextSecrets[entry.name] = {
+          ...before,
+          ...(secret.password !== undefined ? { password: secret.password } : {}),
+          ...(secret.passphrase !== undefined ? { passphrase: secret.passphrase } : {}),
+        };
+        if (nextSecrets[entry.name].password === undefined && nextSecrets[entry.name].passphrase === undefined) {
+          delete nextSecrets[entry.name];
+        }
+      }
+    }
+    const validated = validateConfigs(clean);
+    const merged = mergeConfigLists(state.configs, validated);
+    await settings.experimental_set({ configs: JSON.stringify(normalizeConfigs(merged.configs)) });
+    await settings.experimental_set({ secrets: JSON.stringify(nextSecrets) });
+    const after = await loadState();
+    return {
+      added: merged.added,
+      updated: merged.updated,
+      configs: after.configs.map((config) => configView(config, after.secrets)),
+    };
+  }
+
   // -- RPC (frontend data plane) --------------------------------------------
   bb.rpc.register(rpcContract, {
     configs_list: async () => {
@@ -218,6 +266,11 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       await settings.experimental_set({ configs: JSON.stringify(normalized) });
       const state = await loadState();
       return { configs: state.configs.map((config) => configView(config, state.secrets)) };
+    },
+    configs_import: async ({ configs }) => applyConfigs(configs),
+    configs_export: async () => {
+      const { configs, secrets } = await loadState();
+      return encodeConnectionFile(configs, secrets);
     },
     secrets_set: async ({ name, password }) => {
       const state = await loadState();
@@ -309,19 +362,21 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         return { renamed: true };
       });
     },
-    terminal_open: async ({ mount: name, path, cols, rows }) => {
+    terminal_open: async ({ mount: name, path, cols, rows, tmuxSession }) => {
       await guardPaths(name, [path]);
       const { configs, secrets } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
       const connectOptions = sshConnectConfig(config, secrets);
-      // Resolve the mount root so `cd` targets the correct absolute path on
-      // the remote host. `connect` reuses the existing connection if already open.
       const { root } = await manager.connect(name, config, connectOptions);
       const absPath = resolveRemote(root, path);
       const { channel } = await manager.openShell(name, config, connectOptions, cols, rows);
-      // Change directory to the requested path inside the new PTY shell.
-      channel.write(`cd '${absPath}'\n`);
+      // Start in the browsed directory, then attach to (or create) the tmux
+      // session when the tab was opened from the tmux session list.
+      channel.write(`cd '${shellQuote(absPath)}'\n`);
+      if (tmuxSession !== undefined) {
+        channel.write(`tmux new-session -A -s ${shellQuote(tmuxSession)}\n`);
+      }
       // Stream shell output (stdout + stderr, merged) to the frontend via realtime.
       channel.onData((data) => {
         bb.realtime.publish(SSHF_TERMINAL_DATA, { sessionId: channel.id, data });
@@ -342,6 +397,47 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     terminal_close: async ({ sessionId }) => {
       const closed = manager.shellClose(sessionId);
       return { closed };
+    },
+    tmux_list: async ({ name }) => {
+      const sessions = await withMount(name, async (session) => {
+        const result = await session.exec(
+          `tmux list-sessions -F '#{session_name}:#{session_windows}:#{session_attached}:#{session_created}'`,
+        );
+        return parseTmuxList(result);
+      });
+      return { sessions };
+    },
+    tmux_create: async ({ name, session: requested }) => {
+      const { configs, secrets } = await loadState();
+      const config = configs.find((candidate) => candidate.name === name);
+      if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
+      const session = requested ?? tmuxSessionNameForHost(config.host);
+      const result = await withMount(name, async (s) =>
+        s.exec(`tmux new-session -d -s ${shellQuote(session)}`),
+      );
+      if (result.code !== 0) {
+        if (/duplicate session/.test(result.stderr ?? "")) {
+          throw new Error(`tmux session "${session}" already exists`);
+        }
+        throw new Error(
+          `tmux new-session failed (exit ${result.code}): ${result.stderr?.trim() ?? ""}`,
+        );
+      }
+      return { session, created: true };
+    },
+    tmux_delete: async ({ name, session }) => {
+      const { configs, secrets } = await loadState();
+      const config = configs.find((candidate) => candidate.name === name);
+      if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
+      const result = await withMount(name, async (s) =>
+        s.exec(`tmux kill-session -t ${shellQuote(session)}`),
+      );
+      if (result.code !== 0) {
+        throw new Error(
+          `tmux kill-session failed (exit ${result.code}): ${result.stderr?.trim() ?? ""}`,
+        );
+      }
+      return { deleted: true };
     },
   });
 
@@ -371,6 +467,40 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
             return `${state.padEnd(13)} ${config.name.padEnd(24)} ${config.host} :${config.root}`;
           });
           return { exitCode: 0, stdout: lines.join("\n") };
+        },
+      }),
+      export: cliCommand({
+        summary: "Export all configs + secrets as JSON to stdout",
+        options: { file: { type: "string", description: "Write to this file instead of stdout" } },
+        run: async ({ options }) => {
+          const state = await loadState();
+          const json = encodeConnectionFile(state.configs, state.secrets);
+          if (options.file !== undefined) {
+            writeFileSync(options.file, json, "utf8");
+            return { exitCode: 0, stdout: `Exported ${state.configs.length} configs to ${options.file}` };
+          }
+          return { exitCode: 0, stdout: json };
+        },
+      }),
+      import: cliCommand({
+        summary: "Import configs from a JSON file (merge: same names replace)",
+        positionals: [
+          { name: "file", description: 'Path to an exported JSON file (or "-" for stdin)', required: true },
+        ],
+        run: async ({ positionals }) => {
+          try {
+            const raw =
+              positionals.file === "-"
+                ? readFileSync(0, "utf8")
+                : readFileSync(positionals.file, "utf8");
+            const { added, updated } = await applyConfigs(parseConnectionFile(raw));
+            return {
+              exitCode: 0,
+              stdout: `Imported ${added + updated} configs (${added} added, ${updated} updated)`,
+            };
+          } catch (error) {
+            throw cliError(error);
+          }
         },
       }),
       connect: cliCommand({

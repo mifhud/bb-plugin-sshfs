@@ -84,6 +84,27 @@ export const configViewSchema = configSchema.extend({
 });
 
 export type ConfigView = z.infer<typeof configViewSchema>;
+/**
+ * One config as it appears in an export file: `secrets` (password,
+ * passphrase) may travel inside the file, so the exported JSON then contains
+ * plaintext credentials. `connected`/`hasPassword` are never stored.
+ */
+export const importConfigEntrySchema = configSchema.extend({
+  secrets: z
+    .object({
+      password: z.string().max(512).optional(),
+      passphrase: z.string().max(512).optional(),
+    })
+    .strict()
+    .optional(),
+})
+  .strict();
+
+export type ImportConfigEntry = z.infer<typeof importConfigEntrySchema>;
+
+
+/** Hard cap on configs per install (matches the stored `configs` array). */
+export const MAX_CONFIGS = 64;
 
 // -- Remote file system DTOs -------------------------------------------------
 
@@ -112,6 +133,27 @@ export const SSHF_CHANGED = "sshfs-changed";
 /** Realtime channel for SSH terminal output streaming. */
 export const SSHF_TERMINAL_DATA = "sshfs-terminal";
 
+// -- tmux sessions -----------------------------------------------------------
+
+/** tmux session names may not contain `.` or `:` (tmux target syntax) nor control characters. */
+export const tmuxSessionNameSchema = z
+  .string()
+  .trim()
+  .min(1, "tmux session name is required")
+  .max(128, "tmux session name must be at most 128 characters")
+  .refine((value) => !CONTROL_CHARS.test(value), "tmux session name cannot contain control characters")
+  .refine((value) => !/[.:]/.test(value), "tmux session name cannot contain '.' or ':'");
+
+/** One tmux session on a mount's host, as reported by `tmux list-sessions`. */
+export const tmuxSessionSchema = z.object({
+  name: tmuxSessionNameSchema,
+  windows: z.number().int().min(0),
+  attached: z.boolean(),
+  createdAt: z.number().int().min(0).nullable(),
+});
+
+export type TmuxSession = z.infer<typeof tmuxSessionSchema>;
+
 // -- RPC contract ------------------------------------------------------------
 
 export const rpcContract = defineRpcContract({
@@ -122,8 +164,22 @@ export const rpcContract = defineRpcContract({
   },
   /** Replace the whole config list (add/rename/delete). */
   configs_save: {
-    input: z.object({ configs: z.array(configSchema).max(64) }),
+    input: z.object({ configs: z.array(configSchema).max(MAX_CONFIGS) }),
     output: z.object({ configs: z.array(configViewSchema) }),
+  },
+  /** Import configs from an exported JSON file, upserting by name. */
+  configs_import: {
+    input: z.object({ configs: z.array(importConfigEntrySchema).max(MAX_CONFIGS) }),
+    output: z.object({
+      added: z.number().int().min(0),
+      updated: z.number().int().min(0),
+      configs: z.array(configViewSchema),
+    }),
+  },
+  /** Export all configs together with their secrets as one JSON string. */
+  configs_export: {
+    input: z.null(),
+    output: z.string(),
   },
   /** Set or clear (password: null) the saved password for one config. */
   secrets_set: {
@@ -200,13 +256,16 @@ export const rpcContract = defineRpcContract({
     output: z.object({ renamed: z.boolean() }),
   },
   /** Open a PTY shell on the mount; returns a session ID the frontend uses for
-   * subsequent terminal_write/resize/close calls. Output streams via realtime. */
+   * subsequent terminal_write/resize/close calls. Output streams via realtime.
+   * When `tmuxSession` is given the shell attaches to (or creates) that tmux
+   * session after `cd`-ing into the mount path. */
   terminal_open: {
     input: z.object({
       mount: mountNameSchema,
       path: z.string().min(1).max(4096),
       cols: z.number().int().min(1),
       rows: z.number().int().min(1),
+      tmuxSession: tmuxSessionNameSchema.optional(),
     }),
     output: z.object({ sessionId: z.string() }),
   },
@@ -228,5 +287,30 @@ export const rpcContract = defineRpcContract({
   terminal_close: {
     input: z.object({ sessionId: z.string() }),
     output: z.object({ closed: z.boolean() }),
+  },
+  /** List tmux sessions running on a mount's host. */
+  tmux_list: {
+    input: z.object({ name: mountNameSchema }),
+    output: z.object({ sessions: z.array(tmuxSessionSchema) }),
+  },
+  /** Create a detached tmux session on a mount's host. Omits `session` to
+   * derive the name from the config's `host` field (`.` → `_`). */
+  tmux_create: {
+    input: z.object({
+      name: mountNameSchema,
+      session: tmuxSessionNameSchema.optional(),
+    }),
+    output: z.object({
+      session: tmuxSessionNameSchema,
+      created: z.boolean(),
+    }),
+  },
+  /** Kill one tmux session on a mount's host. */
+  tmux_delete: {
+    input: z.object({
+      name: mountNameSchema,
+      session: tmuxSessionNameSchema,
+    }),
+    output: z.object({ deleted: z.boolean() }),
   },
 });

@@ -1,6 +1,22 @@
 # Changelog
 
 ## Unreleased
+
+- **Export / Import configs**: the mounts header has **Export** (downloads
+  `sshfs-connections.json`) and **Import** (paste JSON or pick a file; same
+  names are replaced, new ones added) buttons. A new `configs_export` RPC
+  returns the full connection file (configs + saved passwords/passphrases)
+  and `configs_import` accepts the same format, so exports now carry saved
+  secrets. The CLI mirrors it: `bb sshfs export` prints the configs as JSON
+  (or writes a file with `--file`), `bb sshfs import <file>` (or `-` for
+  stdin) merges them in. The file format is
+  `{"version":1,"configs":[{"name":…,"secrets":{…}}]}`; bare arrays and `bb
+  sshfs list --json` output import too.
+
+  > [!WARNING]
+  > Exports contain plaintext credentials — keep the file safe.
+
+## 0.2.0 — 2026-10-27
 - **Editor find & replace bar layout**: the show-replace toggle stays on the left
   before the find field whether or not replace is shown; the replace row uses a
   28px leading spacer so both fields share the same 28px start offset. The bar is a
