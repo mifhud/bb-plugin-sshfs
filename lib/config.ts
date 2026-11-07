@@ -2,11 +2,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { ConnectConfig } from "ssh2";
 import {
-  configSchema,
   secretsSchema,
   type ConfigSecrets,
   type SshFsConfig,
 } from "../contract";
+import { validateConfigList } from "./connection-file";
 import { normalizeRoot } from "./paths";
 
 /**
@@ -46,26 +46,7 @@ export function sshConnectConfig(
 
 /** Validate a full config list; throws with a readable first problem. */
 export function validateConfigs(configs: unknown): SshFsConfig[] {
-  const parsed = configSchema.array().safeParse(configs);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const where = issue?.path.length
-      ? `configs${issue.path
-          .map((part) => {
-            if (typeof part === "number") return `[${part}]`;
-            return typeof part === "string" ? `.${part}` : "";
-          })
-          .join("")}`
-      : "configs";
-    const suffix = parsed.error.issues.length > 1 ? ` (and ${parsed.error.issues.length - 1} more)` : "";
-    throw new Error(`${where}: ${issue?.message ?? "invalid config"}${suffix}`);
-  }
-  const seen = new Set<string>();
-  for (const config of parsed.data) {
-    if (seen.has(config.name)) throw new Error(`Duplicate config name "${config.name}"`);
-    seen.add(config.name);
-  }
-  return parsed.data;
+  return validateConfigList(configs);
 }
 
 /** Parse the secret JSON setting into a typed map. */

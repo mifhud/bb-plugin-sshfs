@@ -182,6 +182,7 @@ function fakeSession(calls: string[]): SftpSession {
     mkdir: async () => undefined,
     delete: async () => undefined,
     rename: async () => undefined,
+    exec: async () => ({ stdout: "", stderr: "", code: 0 }),
     close: () => undefined,
     shell: async () => ({
       id: "fake-shell",

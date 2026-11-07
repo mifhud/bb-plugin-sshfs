@@ -23,7 +23,7 @@ export function SshTerminal({ params }: { params: unknown }) {
   const target = parseMountPath(params);
   const mount = target?.mount ?? "";
   const path = target?.path ?? "";
-
+  const tmuxSession = target?.tmuxSession;
   const rpc = useRpc<typeof rpcContract>();
   const [openError, setOpenError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -122,12 +122,12 @@ export function SshTerminal({ params }: { params: unknown }) {
     const init = async () => {
       if (disposed) return;
       try {
-        fitAddon.fit();
         const result = await rpc.call("terminal_open", {
           mount,
           path: path === "" ? "." : path,
           cols: term.cols,
           rows: term.rows,
+          ...(tmuxSession !== undefined ? { tmuxSession } : {}),
         });
         sessionIdRef.current = result.sessionId;
 

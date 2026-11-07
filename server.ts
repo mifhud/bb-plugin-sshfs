@@ -3,6 +3,8 @@
 // (reused across UI and CLI), idle-closed; all file paths are relative to the
 // config's root, traversal is refused.
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { randomUUID } from "node:crypto";
+import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import {
@@ -30,7 +32,8 @@ import {
   type ConnectionEntry,
 } from "./lib/connection-file";
 import { isBinaryBuffer, resolveRemote } from "./lib/paths";
-import { parseTmuxList, shellQuote, tmuxSessionNameForHost } from "./lib/tmux";
+import { isTmuxSessionGone, parseTmuxList, shellQuote, tmuxSessionNameForHost } from "./lib/tmux";
+import { connectProbeReady, createConnectProbe, removeConnectProbe, runTmux } from "./lib/tmux-server";
 import { ShellChannel, SftpManager, type MountInfo, type SftpSession } from "./lib/sftp";
 
 export { rpcContract } from "./contract";
@@ -109,6 +112,9 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     idleTimeoutMs: 60_000, // replaced once settings load below
     log: (line) => bb.log.debug(line),
   });
+
+  /** Locally running tmux terminals, keyed by session ID (one client per tab). */
+  const localTerminals = new Map<string, { proc: ChildProcess; tmuxSession: string }>();
 
   /** Fresh configs + secrets + idle timeout from settings, normalized. */
   async function loadState(): Promise<{
@@ -202,6 +208,31 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
     for (const rel of rels) resolveRemote(config.root ?? "/", rel);
   }
+/** Open a terminal tab attached to an existing local tmux session. The pane already runs `ssh` to the mount's host (started when the session was created via `tmux_create`). Throws if the session does not exist. */
+async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: string }> {
+  const exists = await runTmux(["has-session", "-t", tmuxSession]);
+  if (exists.code !== 0) {
+    throw new Error(`tmux session "${tmuxSession}" does not exist. It may have been closed manually — refresh the mounts panel or create it again.`);
+  }
+  const sessionId = randomUUID();
+  const proc = spawn("script", ["-qfc", `tmux new-session -A -s ${shellQuote(tmuxSession)}`, "/dev/null"], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, TERM: "screen-256color" },
+  });
+  localTerminals.set(sessionId, { proc, tmuxSession });
+  const forward = (chunk: Buffer | string) =>
+    void bb.realtime.publish(SSHF_TERMINAL_DATA, { sessionId, data: String(chunk) });
+  proc.stdout?.on("data", forward);
+  proc.stderr?.on("data", forward);
+  proc.on("close", () => {
+    localTerminals.delete(sessionId);
+    void bb.realtime.publish(SSHF_TERMINAL_DATA, { sessionId, closed: true });
+  });
+  proc.on("error", (cause) => {
+    bb.log.error(`tmux terminal "${sessionId}" failed: ${String(cause ?? cause)}`);
+  });
+  return { sessionId };
+}
 
   function publishState(name: string, connected: boolean): void {
     bb.realtime.publish(SSHF_CHANGED, { kind: "state", name, connected });
@@ -330,17 +361,6 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         };
       });
     },
-    fs_write: async ({ mount, path, content }) => {
-      await guardPaths(mount, [path]);
-      return withMount(mount, async (session, root) => {
-        const abs = resolveRemote(root, path);
-        const buffer = Buffer.from(content, "utf8");
-        if (buffer.byteLength > MAX_FILE_BYTES) {
-          throw new Error(`File too large: ${buffer.byteLength} bytes (max ${MAX_FILE_BYTES})`);
-        }
-        return session.writeFile(abs, buffer);
-      });
-    },
     fs_mkdir: async ({ mount, path }) => {
       await guardPaths(mount, [path]);
       return withMount(mount, async (session, root) => {
@@ -362,22 +382,32 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         return { renamed: true };
       });
     },
+    fs_write: async ({ mount, path, content }) => {
+      await guardPaths(mount, [path]);
+      return withMount(mount, async (session, root) => {
+        const abs = resolveRemote(root, path);
+        const buffer = Buffer.from(content, "utf8");
+        if (buffer.byteLength > MAX_FILE_BYTES) {
+          throw new Error(`File too large: ${buffer.byteLength} bytes (max ${MAX_FILE_BYTES})`);
+        }
+        return session.writeFile(abs, buffer);
+      });
+    },
     terminal_open: async ({ mount: name, path, cols, rows, tmuxSession }) => {
       await guardPaths(name, [path]);
       const { configs, secrets } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
+      // Local tmux (machine running bb): the tmux session lives here, not on
+      // the SSH host. The pane already runs `ssh` to the mount's host (started
+      // when the session was created via `tmux_create`). Just attach to it.
+      if (tmuxSession !== undefined) return await openLocalTmuxTerminal(tmuxSession);
+      // Plain remote PTY shell over the mount's SSH connection.
       const connectOptions = sshConnectConfig(config, secrets);
       const { root } = await manager.connect(name, config, connectOptions);
       const absPath = resolveRemote(root, path);
       const { channel } = await manager.openShell(name, config, connectOptions, cols, rows);
-      // Start in the browsed directory, then attach to (or create) the tmux
-      // session when the tab was opened from the tmux session list.
       channel.write(`cd '${shellQuote(absPath)}'\n`);
-      if (tmuxSession !== undefined) {
-        channel.write(`tmux new-session -A -s ${shellQuote(tmuxSession)}\n`);
-      }
-      // Stream shell output (stdout + stderr, merged) to the frontend via realtime.
       channel.onData((data) => {
         bb.realtime.publish(SSHF_TERMINAL_DATA, { sessionId: channel.id, data });
       });
@@ -387,51 +417,163 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       return { sessionId: channel.id };
     },
     terminal_write: async ({ sessionId, data }) => {
+      const entry = localTerminals.get(sessionId);
+      if (entry !== undefined && entry.proc.stdin !== null) {
+        entry.proc.stdin.write(data);
+        return { written: true };
+      }
       manager.shellWrite(sessionId, data);
       return { written: true };
     },
     terminal_resize: async ({ sessionId, cols, rows }) => {
+      const entry = localTerminals.get(sessionId);
+      if (entry !== undefined) {
+        // Ask tmux to force the local window to the requested size. Tmux keeps
+        // the session alive after the tab closes, so resizing here matches the
+        // xterm.js `fit()` the frontend runs on open.
+        void runTmux(["resize-window", "-t", entry.tmuxSession, "-x", String(cols), "-y", String(rows)]);
+        return { resized: true };
+      }
       manager.shellResize(sessionId, cols, rows);
       return { resized: true };
     },
     terminal_close: async ({ sessionId }) => {
+      const entry = localTerminals.get(sessionId);
+      if (entry !== undefined) {
+        entry.proc.kill();
+        return { closed: true };
+      }
       const closed = manager.shellClose(sessionId);
       return { closed };
     },
     tmux_list: async ({ name }) => {
-      const sessions = await withMount(name, async (session) => {
-        const result = await session.exec(
-          `tmux list-sessions -F '#{session_name}:#{session_windows}:#{session_attached}:#{session_created}'`,
-        );
-        return parseTmuxList(result);
-      });
-      return { sessions };
+      const result = await runTmux(["list-sessions", "-F", "#{session_name}:#{session_windows}:#{session_attached}:#{session_created}"]);
+      return { sessions: parseTmuxList(result) };
     },
     tmux_create: async ({ name, session: requested }) => {
       const { configs, secrets } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
       const session = requested ?? tmuxSessionNameForHost(config.host);
-      const result = await withMount(name, async (s) =>
-        s.exec(`tmux new-session -d -s ${shellQuote(session)}`),
-      );
-      if (result.code !== 0) {
-        if (/duplicate session/.test(result.stderr ?? "")) {
-          throw new Error(`tmux session "${session}" already exists`);
-        }
-        throw new Error(
-          `tmux new-session failed (exit ${result.code}): ${result.stderr?.trim() ?? ""}`,
+      const port = config.port ?? 22;
+      const secret = secrets[config.name] ?? {};
+      const sshArgs = [
+        "ssh",
+        "-p", String(port),
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "ConnectTimeout=10",
+      ];
+      // Mirror `sshConnectConfig`: an explicit key wins, a stored password
+      // means password auth only (no agent keys to fail against first), and
+      // otherwise the local ssh config/agent decides.
+      if (config.keyPath) {
+        sshArgs.push("-i", config.keyPath, "-o", "IdentitiesOnly=yes");
+      } else if (secret.password) {
+        sshArgs.push(
+          "-o", "PubkeyAuthentication=no",
+          "-o", "PreferredAuthentications=password,keyboard-interactive",
+          // One prompt: with the secret wrong, ssh exits and the session dies
+          // instead of re-running the askpass script in a loop forever.
+          "-o", "NumberOfPasswordPrompts=1",
         );
       }
-      return { session, created: true };
+      sshArgs.push(config.user ? `${config.user}@${config.host}` : config.host);
+      // The pane's `ssh` has no terminal to answer a prompt until someone
+      // attaches, so feed the stored password/passphrase through SSH_ASKPASS,
+      // and have `ssh` touch a local marker file after authentication
+      // (LocalCommand runs on the client) — that marker is the success signal,
+      // because the pane's command stays `ssh` even after the remote shell
+      // starts.
+      const probeSecret = config.keyPath ? secret.passphrase : secret.password;
+      const probe = createConnectProbe(probeSecret);
+      const probeEnv = probe.askpass === undefined
+        ? ""
+        : `SSH_ASKPASS=${shellQuote(probe.askpass)} SSH_ASKPASS_REQUIRE=force `;
+      sshArgs.push("-o", "PermitLocalCommand=yes", "-o", `LocalCommand=touch ${shellQuote(probe.marker)}`);
+      const sshCmd = `${probeEnv}${sshArgs.map((argument) => shellQuote(argument)).join(" ")}`;
+      try {
+        // Create a detached local tmux session, then respawn its pane with the
+        // `ssh` command. Two tmux-specific orders matter here: the window is
+        // created without a command first so `remain-on-exit` can be set
+        // BEFORE ssh starts (a fast auth failure would otherwise destroy the
+        // pane — and its output — before the option lands), and the option is
+        // switched back off after the probe so a later ssh exit closes the
+        // session normally instead of leaving a dead pane behind.
+        const create = await runTmux(["new-session", "-d", "-s", session]);
+        if (create.code !== 0) {
+          if (/duplicate session/.test(create.stderr ?? "")) {
+            throw new Error(`tmux session "${session}" already exists`);
+          }
+          throw new Error(
+            `tmux new-session failed (exit ${create.code}): ${create.stderr?.trim() ?? ""}`,
+          );
+        }
+        await runTmux(["set-option", "-w", "-t", session, "remain-on-exit", "on"]);
+        const respawn = await runTmux(["respawn-pane", "-k", "-t", session, sshCmd]);
+        if (respawn.code !== 0) {
+          await runTmux(["kill-session", "-t", session]);
+          throw new Error(
+            `tmux respawn-pane failed (exit ${respawn.code}): ${respawn.stderr?.trim() ?? ""}`,
+          );
+        }
+        // Wait for one of: the connection marker (authenticated, done — well
+        // before the deadline on a healthy host), the pane dying (connection
+        // or auth failure, exit early with its last output), or the deadline
+        // (still alive: ssh may be waiting for a password prompt the user can
+        // answer after attaching — treat as success).
+        const sleep = (ms: number) => {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          setTimeout(resolve, ms);
+          return promise;
+        };
+        const deadline = Date.now() + 15_000;
+        let failed = false;
+        let markerSeen = false;
+        while (Date.now() < deadline) {
+          await sleep(250);
+          if (connectProbeReady(probe)) {
+            markerSeen = true;
+            break;
+          }
+          const pane = await runTmux(["list-panes", "-t", session, "-F", "#{pane_dead}"]);
+          if (pane.code !== 0 || pane.stdout.trim() === "1") {
+            failed = true; // session vanished or ssh exited
+            break;
+          }
+        }
+        if (markerSeen === false && failed) {
+          // Let ssh's final stderr ("Permission denied", …) reach the pane
+          // before capturing it, and drop OpenSSH's post-quantum warning noise.
+          await sleep(200);
+          const captured = await runTmux(["capture-pane", "-p", "-t", session, "-S", "-40"]);
+          const lines = captured.stdout
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line !== "" && !line.startsWith("**") && !/^Warning: /.test(line));
+          const detail = lines.length === 0 ? "" : ` Last output: ${lines.slice(-3).join(" / ")}.`;
+          // Best-effort rollback; the session may already be gone.
+          await runTmux(["kill-session", "-t", session]);
+          throw new Error(
+            `Could not establish SSH connection to tmux session "${session}" (` +
+            `${config.user ? config.user + "@" : ""}${config.host}:${port}).${detail} ` +
+            "Check the mount's host, user, port, and key." +
+            (secret.password === undefined && secret.passphrase === undefined && config.keyPath === undefined
+              ? " No password or key is saved for this config."
+              : ""),
+          );
+        }
+        await runTmux(["set-option", "-w", "-t", session, "remain-on-exit", "off"]);
+        return { session, created: true };
+      } finally {
+        removeConnectProbe(probe);
+      }
     },
     tmux_delete: async ({ name, session }) => {
-      const { configs, secrets } = await loadState();
+      const { configs } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
-      const result = await withMount(name, async (s) =>
-        s.exec(`tmux kill-session -t ${shellQuote(session)}`),
-      );
+      const result = await runTmux(["kill-session", "-t", session]);
+      if (result.code !== 0 && isTmuxSessionGone(result)) return { deleted: true };
       if (result.code !== 0) {
         throw new Error(
           `tmux kill-session failed (exit ${result.code}): ${result.stderr?.trim() ?? ""}`,

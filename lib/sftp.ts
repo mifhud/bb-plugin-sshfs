@@ -102,6 +102,8 @@ export interface SftpSession {
   rename(from: string, to: string): Promise<void>;
   /** Open a PTY shell on the remote server. */
   shell(cols: number, rows: number): Promise<ShellChannel>;
+  /** Run one command on the remote host (no PTY); returns output and exit code. */
+  exec(command: string): Promise<{ stdout: string; stderr: string; code: number | null }>;
   /** Tear down the underlying SSH transport (idempotent). */
   close(): void;
 }
@@ -338,6 +340,32 @@ export function realSession(sftp: SFTPWrapper, client: Client): SftpSession {
           resolve(channel);
         },
       );
+      return promise;
+    },
+    async exec(command: string) {
+      const { promise, resolve, reject } = Promise.withResolvers<{
+        stdout: string;
+        stderr: string;
+        code: number | null;
+      }>();
+      let stdout = "";
+      let stderr = "";
+      client.exec(command, (error, stream) => {
+        if (error) {
+          reject(new SftpError(`Cannot run command: ${error.message}`, { cause: error }));
+          return;
+        }
+        stream.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+        });
+        stream.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8");
+        });
+        stream.on("close", (exitCode: number | null) => {
+          resolve({ stdout, stderr, code: exitCode ?? null });
+        });
+        stream.on("error", reject);
+      });
       return promise;
     },
   };

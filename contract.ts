@@ -257,8 +257,12 @@ export const rpcContract = defineRpcContract({
   },
   /** Open a PTY shell on the mount; returns a session ID the frontend uses for
    * subsequent terminal_write/resize/close calls. Output streams via realtime.
-   * When `tmuxSession` is given the shell attaches to (or creates) that tmux
-   * session after `cd`-ing into the mount path. */
+   * When `tmuxSession` is given the pane runs `tmux new-session -A -s
+   * <session>` locally (on the machine running bb) and executes `ssh` into
+   * the mount's host inside that tmux pane. Tmux sessions are local, so
+   * `tmux ls` / `tmux attach -t <session>` outside bb reach the same sessions.
+   * `path` is validated but only used to select the mount's root when
+   * `tmuxSession` is absent (plain remote PTY shell). */
   terminal_open: {
     input: z.object({
       mount: mountNameSchema,
@@ -288,13 +292,13 @@ export const rpcContract = defineRpcContract({
     input: z.object({ sessionId: z.string() }),
     output: z.object({ closed: z.boolean() }),
   },
-  /** List tmux sessions running on a mount's host. */
+  /** List tmux sessions running locally on the machine running bb. */
   tmux_list: {
     input: z.object({ name: mountNameSchema }),
     output: z.object({ sessions: z.array(tmuxSessionSchema) }),
   },
-  /** Create a detached tmux session on a mount's host. Omits `session` to
-   * derive the name from the config's `host` field (`.` → `_`). */
+  /** Create a detached tmux session locally on the machine running bb. Omits
+   * `session` to derive the name from the config's `host` field (`.` → `_`). */
   tmux_create: {
     input: z.object({
       name: mountNameSchema,
@@ -305,7 +309,7 @@ export const rpcContract = defineRpcContract({
       created: z.boolean(),
     }),
   },
-  /** Kill one tmux session on a mount's host. */
+  /** Kill one tmux session running locally on the machine running bb. */
   tmux_delete: {
     input: z.object({
       name: mountNameSchema,

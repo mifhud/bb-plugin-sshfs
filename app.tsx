@@ -28,6 +28,38 @@ const SaveGlyph: ComponentType<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
+const DownloadGlyph: ComponentType<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 4v10m0 0 4-4m-4 4-4-4" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </svg>
+);
+
+const UploadGlyph: ComponentType<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 14V4m0 0 4 4m-4-4-4 4" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </svg>
+);
+
 const ReplaceGlyph: ComponentType<{ className?: string }> = ({ className }) => (
   <svg
     viewBox="0 0 24 24"
@@ -63,6 +95,8 @@ export default definePluginApp((app) => {
   app.experimental_icons.register({ name: "Save", component: SaveGlyph });
   app.experimental_icons.register({ name: "Replace", component: ReplaceGlyph });
   app.experimental_icons.register({ name: "ReplaceAll", component: ReplaceAllGlyph });
+  app.experimental_icons.register({ name: "Download", component: DownloadGlyph });
+  app.experimental_icons.register({ name: "Upload", component: UploadGlyph });
 
   // "SSH FS" page: mount list + remote file browser.
   app.slots.navPanel({

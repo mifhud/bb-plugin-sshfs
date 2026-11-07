@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
-
+- **Tmux session create repaired**: the pane command now actually invokes `ssh`. It previously started with ssh's options, so the shell tried to run `-p` and the session died instantly — surfacing as "Could not establish SSH connection". The pane also authenticates the way the plugin does (saved keyPath/passphrase, or a saved password fed through `SSH_ASKPASS`), so a password-only host connects without waiting for someone to type it. Success is detected through a `LocalCommand` marker instead of guessing from `pane_current_command`, and failures now report ssh's own last output.
+- **Terminal tabs**: clicking a tmux session in the mounts panel no longer fails with "Invalid terminal parameters". The tab now opens with a valid path (mount root) and carries the session's own mount name, so it attaches on the correct host even when a different mount is currently selected.
+- **Tmux sessions run locally**: tmux sessions created from the SSH FS page now live on the machine running bb (your WSL/Linux machine), not on the remote SSH host. `tmux ls` and `tmux attach -t <name>` work outside bb against the same sessions listed in the mounts panel. Opening a tmux tab runs `tmux new-session -A -s <name>` locally and executes `ssh` into the mount's host inside the tmux pane, so the session survives after you close the tab.
+- **Build fix**: local tmux execution moved to `lib/tmux-server.ts` (Node-only), so the frontend bundle no longer imports `node:child_process` / `node:util` and `bb plugin build` succeeds again. Shared pure helpers stay in `lib/tmux.ts`.
 - **Export / Import configs**: the mounts header has **Export** (downloads
   `sshfs-connections.json`) and **Import** (paste JSON or pick a file; same
   names are replaced, new ones added) buttons. A new `configs_export` RPC
@@ -15,7 +17,6 @@
 
   > [!WARNING]
   > Exports contain plaintext credentials — keep the file safe.
-
 ## 0.2.0 — 2026-10-27
 - **Editor find & replace bar layout**: the show-replace toggle stays on the left
   before the find field whether or not replace is shown; the replace row uses a

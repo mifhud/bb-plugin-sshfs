@@ -56,9 +56,11 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [busyName, setBusyName] = useState<string | null>(null);
   const [testingName, setTestingName] = useState<string | null>(null);
-  // Per-mount tmux session state: sessions on the host and per-mount loading flag.
+  // Per-mount tmux session state: sessions on the host, per-mount loading
+  // flag, and whether the session list is expanded.
   const [tmuxSessions, setTmuxSessions] = useState<Record<string, TmuxSession[]>>({});
   const [tmuxLoading, setTmuxLoading] = useState<Record<string, boolean>>({});
+  const [tmuxExpanded, setTmuxExpanded] = useState<Record<string, boolean>>({});
   const [tmuxCreate, setTmuxCreate] = useState<{ mount: string; initial: string } | null>(null);
   const [tmuxDelete, setTmuxDelete] = useState<{ mount: string; session: string } | null>(null);
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
@@ -91,7 +93,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   );
   
   const openTmuxPanel = useCallback(
-    (sessionName: string) => {
+    (mount: string, sessionName: string) => {
       panel.experimental_openTab({
         surface: { kind: "current" },
         tab: {
@@ -99,11 +101,11 @@ export function SshFsPage({ subPath }: { subPath: string }) {
           context: { kind: "nav-panel", panelId: "sshfs" },
           availability: "action",
         },
-        params: { mount: selected ?? "", path: "", tmuxSession: sessionName },
+        params: { mount, path: ".", tmuxSession: sessionName },
         title: `tmux: ${sessionName}`,
       });
     },
-    [panel, selected],
+    [panel],
   );
   
   const createTmuxSession = useCallback(
@@ -123,10 +125,11 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     async (name: string, sessionName: string) => {
       try {
         await rpc.call("tmux_delete", { name, session: sessionName });
-        await loadTmuxSessions(name);
         toast.success(`tmux session "${sessionName}" deleted`);
       } catch (cause) {
         toast.error(`Failed to delete tmux session: ${errorMessage(cause)}`);
+      } finally {
+        await loadTmuxSessions(name);
       }
     },
     [rpc, loadTmuxSessions, toast],
@@ -222,6 +225,20 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     if (selected === null || selectedConfig === null || !selectedConfig.connected) return;
     void loadTmuxSessions(selected);
   }, [selectedConfig, selected, loadTmuxSessions]);
+
+  // Keep the expanded tmux session list honest: sessions can die outside
+  // bb (manual kill, ssh exit) and nothing publishes an event for that, so
+  // poll the local tmux server while a mount's session list is visible.
+  useEffect(() => {
+    if (configs === null) return;
+    const open = configs.filter((c) => c.connected && tmuxExpanded[c.name]);
+    if (open.length === 0) return;
+    for (const c of open) void loadTmuxSessions(c.name);
+    const timer = window.setInterval(() => {
+      for (const c of open) void loadTmuxSessions(c.name);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [configs, tmuxExpanded, loadTmuxSessions]);
 
   // Pointer-driven resize of the mounts panel (clamped, no layout thrash).
   const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -431,35 +448,37 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                 return (
                   <li
                     key={config.name}
-                    className={cn(
-                      "group rounded-md border border-transparent px-2 py-2",
-                      active && "border-border bg-accent/50",
-                    )}
+                    className={cn("group rounded-md px-2 py-2", active && "bg-accent/50")}
                   >
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 text-left"
-                      onClick={() => select(config.name)}
+                    <div
+                      className={cn(
+                        "rounded-md border border-input bg-background p-2",
+                        active && "border-border",
+                      )}
                     >
-                      <span
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          config.connected ? "bg-emerald-500" : "bg-muted-foreground/40",
-                        )}
-                        title={config.connected ? "Connected" : "Disconnected"}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{config.name}</span>
-                        <span className="block truncate font-mono text-xs text-muted-foreground">
-                          {config.host}
-                          {config.port === undefined || config.port === 22 ? "" : `:${config.port}`}
-                          {" :"}
-                          {config.root}
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 text-left"
+                        onClick={() => select(config.name)}
+                      >
+                        <span
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            config.connected ? "bg-emerald-500" : "bg-muted-foreground/40",
+                          )}
+                          title={config.connected ? "Connected" : "Disconnected"}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{config.name}</span>
+                          <span className="block truncate font-mono text-xs text-muted-foreground">
+                            {config.host}
+                            {config.port === undefined || config.port === 22 ? "" : `:${config.port}`}
+                            {" :"}
+                            {config.root}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                    <div className="mt-1.5 rounded-md border border-input bg-background p-2">
-                      <div className="flex items-center gap-1">
+                      </button>
+                      <div className="mt-1.5 flex items-center gap-1">
                         <Button
                           variant={config.connected ? "outline" : "default"}
                           size="sm"
@@ -511,68 +530,95 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           <Icon name="Trash2" className="size-3.5" />
                         </Button>
                       </div>
-                    </div>
-                    {config.connected && (
-                      <div className="mt-1.5 rounded-md border border-input bg-background p-2">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs text-muted-foreground">Tmux sessions</span>
-                            <span className="flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-xs">
-                              <span className="font-medium">{sessions.length}</span>
-                              <span className="text-muted-foreground">active</span>
-                            </span>
-                          </div>
-                          <Button
-                            size="icon"
-                            className="size-7"
-                            aria-label={`New tmux session for ${config.name}`}
-                            onClick={() =>
-                              setTmuxCreate({ mount: config.name, initial: defaultTmuxName(config.name) })
-                            }
-                          >
-                            <Icon name="Plus" className="size-3.5" />
-                          </Button>
-                        </div>
-                        {sessions.length === 0 ? (
-                          <p className="text-muted-foreground text-xs">No tmux sessions</p>
-                        ) : (
-                          <ul className="space-y-1">
-                            {sessions.map((session) => (
-                              <li
-                                key={session.name}
-                                className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-accent/50"
+                      {config.connected && (
+                        <div className="mt-2">
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs text-muted-foreground">Tmux sessions</span>
+                              <span className="flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-xs">
+                                <span className="font-medium">{sessions.length}</span>
+                                <span className="text-muted-foreground">active</span>
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-7"
+                                aria-label={`New tmux session for ${config.name}`}
+                                onClick={() =>
+                                  setTmuxCreate({ mount: config.name, initial: defaultTmuxName(config.name) })
+                                }
                               >
-                                <button
-                                  type="button"
-                                  className="flex items-center gap-2 text-left w-full min-w-0"
-                                  onClick={() => void openTmuxPanel(session.name)}
-                                >
-                                  <Icon name="Square" className="size-3.5" />
-                                  <span className="truncate text-xs">{session.name}</span>
-                                  <span className="text-xs text-muted-foreground">
-                                    {session.windows} window{session.windows === 1 ? "" : "s"}
-                                  </span>
-                                  {session.attached && (
-                                    <span className="text-xs bg-emerald-500/10 text-emerald-700 rounded px-1">
-                                      attached
-                                    </span>
-                                  )}
-                                </button>
-                                <Button
-                                  variant="destructive"
-                                  size="icon"
-                                  className="size-6"
-                                  aria-label={`Delete tmux session "${session.name}"`}
-                                  onClick={() => setTmuxDelete({ mount: config.name, session: session.name })}
-                                >
-                                  <Icon name="Trash2" className="size-3" />
-                                </Button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
+                                <Icon name="Plus" className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-7 text-muted-foreground hover:text-foreground"
+                                aria-label={
+                                  tmuxExpanded[config.name]
+                                    ? `Collapse tmux sessions for ${config.name}`
+                                    : `Expand tmux sessions for ${config.name}`
+                                }
+                                onClick={() =>
+                                  setTmuxExpanded((s) => ({
+                                    ...s,
+                                    [config.name]: !tmuxExpanded[config.name],
+                                  }))
+                                }
+                              >
+                                <Icon
+                                  name={tmuxExpanded[config.name] ? "ChevronUp" : "ChevronDown"}
+                                  className="size-4"
+                                />
+                              </Button>
+                            </div>
+                          </div>
+                          {tmuxExpanded[config.name] && (
+                            <>
+                              {sessions.length === 0 ? (
+                                <p className="text-muted-foreground text-xs">No tmux sessions</p>
+                              ) : (
+                                <ul className="space-y-1">
+                                  {sessions.map((session) => (
+                                    <li
+                                      key={session.name}
+                                      className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-accent/50"
+                                    >
+                                      <button
+                                        type="button"
+                                        className="flex items-center gap-2 text-left w-full min-w-0"
+                                        onClick={() => void openTmuxPanel(config.name, session.name)}
+                                      >
+                                        <span className="truncate text-xs">{session.name}</span>
+                                        <span className="text-xs text-muted-foreground">
+                                          {session.windows} window{session.windows === 1 ? "" : "s"}
+                                        </span>
+                                        {session.attached && (
+                                          <span className="text-xs bg-emerald-500/10 text-emerald-700 rounded px-1">
+                                            attached
+                                          </span>
+                                        )}
+                                      </button>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="size-6 text-muted-foreground hover:text-destructive"
+                                        aria-label={`Delete tmux session "${session.name}"`}
+                                        onClick={() => setTmuxDelete({ mount: config.name, session: session.name })}
+                                      >
+                                        <Icon name="Trash2" className="size-3" />
+                                      </Button>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </li>
                 );
               })}

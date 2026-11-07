@@ -45,7 +45,7 @@ export function formatMtime(mtimeMs: number | null): string {
 /** Untrusted RPC/params payloads: narrow to what we accept. */
 export function parseMountPath(
   params: unknown,
-): { mount: string; path: string } | null {
+): { mount: string; path: string; tmuxSession?: string } | null {
   if (params === null || typeof params !== "object") return null;
   const candidate = params as Record<string, unknown>;
   if (
@@ -56,7 +56,12 @@ export function parseMountPath(
   ) {
     return null;
   }
-  return { mount: candidate.mount, path: candidate.path };
+  const tmuxSession = candidate.tmuxSession;
+  return {
+    mount: candidate.mount,
+    path: candidate.path,
+    ...(typeof tmuxSession === "string" && tmuxSession !== "" ? { tmuxSession } : {}),
+  };
 }
 
 /** Extract a readable message from an unknown thrown error. */
