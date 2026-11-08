@@ -81,6 +81,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [panelOpen, setPanelOpen] = useState(() => loadBoolean("panelOpen", true));
   const [panelWidth, setPanelWidth] = useState(() => loadNumber("panelWidth", 288));
   const [rememberSeconds, setRememberSeconds] = useState(600);
+  const [enableTmux, setEnableTmux] = useState(false);
   const autoReconnectAttempts = useRef(new Set<string>());
   const panel = experimental_useAppPanel();
   // tmux default session name derives from the mount's host (dots -> underscores).
@@ -184,13 +185,20 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const sessionTitle = (session: TmuxSession) =>
     `${session.name}${session.attached ? " (attached)" : ""}`;
 
-  // Session policy: how long a mount's connection is remembered for restore.
-  useEffect(() => {
-    rpc
-      .call("settings_get", null)
-      .then((result) => setRememberSeconds(result.sessionRememberSeconds))
-      .catch(() => undefined);
+  // Session policy & settings: how long a mount's connection is remembered and whether tmux is enabled.
+  const loadSettings = useCallback(async () => {
+    try {
+      const result = await rpc.call("settings_get", null);
+      setRememberSeconds(result.sessionRememberSeconds);
+      setEnableTmux(result.enableTmux);
+    } catch {
+      // ignore
+    }
   }, [rpc]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
 
   // Remember panel size/visibility across reloads (best-effort).
   useEffect(() => {
@@ -202,9 +210,10 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     }
   }, [panelWidth, panelOpen]);
 
-  // Any change (this page, the CLI, another window) refreshes the list.
+  // Any change (this page, the CLI, another window) refreshes the list and settings.
   useRealtime(SSHF_CHANGED, () => {
     void reload();
+    void loadSettings();
   });
 
   // Drop a stale selection (config removed/renamed).
@@ -268,15 +277,16 @@ export function SshFsPage({ subPath }: { subPath: string }) {
 
   // Load tmux sessions for the selected connected mount.
   useEffect(() => {
+    if (!enableTmux) return;
     if (selected === null || selectedConfig === null || !selectedConfig.connected) return;
     void loadTmuxSessions(selected);
-  }, [selectedConfig, selected, loadTmuxSessions]);
+  }, [enableTmux, selectedConfig, selected, loadTmuxSessions]);
 
   // Keep the expanded tmux session list honest: sessions can die outside
   // bb (manual kill, ssh exit) and nothing publishes an event for that, so
   // poll the local tmux server while a mount's session list is visible.
   useEffect(() => {
-    if (configs === null) return;
+    if (!enableTmux || configs === null) return;
     const open = configs.filter((c) => c.connected && tmuxExpanded[c.name]);
     if (open.length === 0) return;
     for (const c of open) void loadTmuxSessions(c.name);
@@ -284,7 +294,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       for (const c of open) void loadTmuxSessions(c.name);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [configs, tmuxExpanded, loadTmuxSessions]);
+  }, [enableTmux, configs, tmuxExpanded, loadTmuxSessions]);
 
   // Pointer-driven resize of the mounts panel (clamped, no layout thrash).
   const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -576,7 +586,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           <Icon name="Trash2" className="size-3.5" />
                         </Button>
                       </div>
-                      {config.connected && (
+                      {config.connected && enableTmux && (
                         <div className="mt-2">
                           <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-1.5">

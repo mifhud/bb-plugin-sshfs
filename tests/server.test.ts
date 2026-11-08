@@ -105,18 +105,36 @@ describe("RPC", () => {
     ).rejects.toThrow(/No SSH FS config named "ghost"/);
   });
 
-  it("reports the session-remember duration (default 600s)", async () => {
+  it("reports settings including session-remember duration and enableTmux (default false)", async () => {
     const { harness } = await setup();
-    const result = await callRpc<{ sessionRememberSeconds: number }>(harness, "settings_get", null);
-    expect(result).toEqual({ sessionRememberSeconds: 600 });
+    const result = await callRpc<{ sessionRememberSeconds: number; enableTmux: boolean }>(
+      harness,
+      "settings_get",
+      null,
+    );
+    expect(result).toEqual({ sessionRememberSeconds: 600, enableTmux: false });
 
-    const customized = await setup({ sessionRememberSeconds: 120 });
-    const resultCustom = await callRpc<{ sessionRememberSeconds: number }>(
+    const customized = await setup({ sessionRememberSeconds: 120, enableTmux: true });
+    const resultCustom = await callRpc<{ sessionRememberSeconds: number; enableTmux: boolean }>(
       customized.harness,
       "settings_get",
       null,
     );
-    expect(resultCustom).toEqual({ sessionRememberSeconds: 120 });
+    expect(resultCustom).toEqual({ sessionRememberSeconds: 120, enableTmux: true });
+  });
+
+  it("gates tmux operations when enableTmux is false", async () => {
+    const { harness } = await setup({ enableTmux: false });
+    const listResult = await callRpc<{ sessions: unknown[] }>(harness, "tmux_list", { name: "prod" });
+    expect(listResult).toEqual({ sessions: [] });
+
+    await expect(
+      callRpc(harness, "tmux_create", { name: "prod", session: "test" }),
+    ).rejects.toThrow(/tmux sessions are disabled in SSH FS plugin settings/);
+
+    await expect(
+      callRpc(harness, "tmux_delete", { name: "prod", session: "test" }),
+    ).rejects.toThrow(/tmux sessions are disabled in SSH FS plugin settings/);
   });
 
   it("disconnects unknown mounts harmlessly and validates input", async () => {

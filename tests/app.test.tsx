@@ -87,7 +87,7 @@ describe("SSH FS page", () => {
           configs_import: neverCalled,
           configs_export: neverCalled,
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
           mounts_connect: ({ name }: { name: string }) => {
             connectCalls.push(name);
             connected = true;
@@ -138,7 +138,7 @@ describe("SSH FS page", () => {
           configs_import: neverCalled,
           configs_export: neverCalled,
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
           mounts_connect: neverCalled,
           mounts_disconnect: neverCalled,
           mounts_test: neverCalled,
@@ -179,7 +179,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -236,7 +236,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -303,7 +303,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -363,7 +363,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -419,7 +419,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: ({ name }: { name: string }) => {
         connectCalls.push(name);
         connected = true;
@@ -472,7 +472,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: ({ name }: { name: string }) => {
         connectCalls.push(name);
         connected = true;
@@ -536,7 +536,7 @@ describe("SSH FS page", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: () => {
         connected = true;
         return { connected: true, root: "/srv/app", user: "deploy", host: "example.com", port: 22 };
@@ -612,7 +612,7 @@ describe("SSH FS page", () => {
           configs_import: neverCalled,
           configs_export: neverCalled,
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
           mounts_connect: neverCalled,
           mounts_disconnect: neverCalled,
           mounts_test: neverCalled,
@@ -649,7 +649,7 @@ describe("SSH FS page", () => {
           configs_export: async () =>
             JSON.stringify({ version: 1, configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app" }] }),
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
           mounts_connect: neverCalled,
           mounts_disconnect: neverCalled,
           mounts_test: neverCalled,
@@ -708,7 +708,7 @@ describe("SSH FS page", () => {
               configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app", secrets: { password: "s3cret" } }],
             }),
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
           mounts_connect: neverCalled,
           mounts_disconnect: neverCalled,
           mounts_test: neverCalled,
@@ -761,7 +761,7 @@ describe("SSH FS page", () => {
           configs_export: async () => JSON.stringify({ version: 1, configs: [] }),
 
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
           mounts_connect: neverCalled,
           mounts_disconnect: neverCalled,
           mounts_test: neverCalled,
@@ -810,7 +810,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -885,7 +885,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -942,7 +942,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -998,7 +998,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1059,7 +1059,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1135,7 +1135,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1196,7 +1196,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1256,7 +1256,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1331,7 +1331,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1384,7 +1384,7 @@ describe("SSH FS browser", () => {
       configs_import: neverCalled,
       configs_export: neverCalled,
       secrets_set: neverCalled,
-      settings_get: () => ({ sessionRememberSeconds: 600 }),
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
       mounts_connect: neverCalled,
       mounts_disconnect: neverCalled,
       mounts_test: neverCalled,
@@ -1443,6 +1443,44 @@ describe("SSH FS browser", () => {
     slot.lifecycle.unmount();
   });
 
+  it("hides tmux sessions UI when enableTmux is false", async () => {
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: () => ({ path: ".", entries: [], truncated: false }),
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+
+    await screen.findByText(/example\.com/);
+    expect(screen.queryByText("Tmux sessions")).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
   it("offers a new-thread chat icon only for tmux sessions still running ssh", async () => {
     const spawn = vi.fn(async () => ({ id: "thr_new" }));
     const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
@@ -1458,7 +1496,7 @@ describe("SSH FS browser", () => {
           configs_import: neverCalled,
           configs_export: neverCalled,
           secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: true }),
           mounts_connect: neverCalled,
           mounts_disconnect: neverCalled,
           mounts_test: neverCalled,

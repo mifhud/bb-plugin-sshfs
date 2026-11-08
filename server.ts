@@ -106,6 +106,13 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       experimental_schema: z.number().int().min(0).max(86400),
       default: 600,
     },
+    enableTmux: {
+      type: "boolean",
+      label: "Enable tmux sessions",
+      description:
+        "Show and manage local tmux sessions for connected SSH mounts in the sidebar.",
+      default: false,
+    },
   });
 
   const manager = new SftpManager({
@@ -319,7 +326,10 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
     },
     settings_get: async () => {
       const values = await settings.get();
-      return { sessionRememberSeconds: values.sessionRememberSeconds ?? 600 };
+      return {
+        sessionRememberSeconds: values.sessionRememberSeconds ?? 600,
+        enableTmux: values.enableTmux ?? false,
+      };
     },
     mounts_connect: async ({ name }) => {
       const info = await connectMount(name);
@@ -447,6 +457,8 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       return { closed };
     },
     tmux_list: async ({ name }) => {
+      const values = await settings.get();
+      if (!values.enableTmux) return { sessions: [] };
       const [result, panes] = await Promise.all([
         runTmux(["list-sessions", "-F", "#{session_name}:#{session_windows}:#{session_attached}:#{session_created}"]),
         runTmux(["list-panes", "-a", "-F", "#{session_name}:#{pane_current_command}:#{pane_dead}"]),
@@ -454,6 +466,10 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       return { sessions: parseTmuxList(result, panes) };
     },
     tmux_create: async ({ name, session: requested }) => {
+      const values = await settings.get();
+      if (!values.enableTmux) {
+        throw new Error("tmux sessions are disabled in SSH FS plugin settings");
+      }
       const { configs, secrets } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
@@ -572,6 +588,10 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       }
     },
     tmux_delete: async ({ name, session }) => {
+      const values = await settings.get();
+      if (!values.enableTmux) {
+        throw new Error("tmux sessions are disabled in SSH FS plugin settings");
+      }
       const { configs } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
