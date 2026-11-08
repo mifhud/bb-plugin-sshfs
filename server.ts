@@ -447,8 +447,11 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       return { closed };
     },
     tmux_list: async ({ name }) => {
-      const result = await runTmux(["list-sessions", "-F", "#{session_name}:#{session_windows}:#{session_attached}:#{session_created}"]);
-      return { sessions: parseTmuxList(result) };
+      const [result, panes] = await Promise.all([
+        runTmux(["list-sessions", "-F", "#{session_name}:#{session_windows}:#{session_attached}:#{session_created}"]),
+        runTmux(["list-panes", "-a", "-F", "#{session_name}:#{pane_current_command}:#{pane_dead}"]),
+      ]);
+      return { sessions: parseTmuxList(result, panes) };
     },
     tmux_create: async ({ name, session: requested }) => {
       const { configs, secrets } = await loadState();

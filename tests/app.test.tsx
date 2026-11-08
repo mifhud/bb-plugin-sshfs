@@ -1442,6 +1442,72 @@ describe("SSH FS browser", () => {
     await waitFor(() => expect(deletes).toEqual(["docs/child.txt"]));
     slot.lifecycle.unmount();
   });
+
+  it("offers a new-thread chat icon only for tmux sessions still running ssh", async () => {
+    const spawn = vi.fn(async () => ({ id: "thr_new" }));
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        context: { projectId: "proj_1" },
+        sdk: { threads: { spawn: spawn as never } },
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600 }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: () => ({ path: ".", entries: [], truncated: false }),
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: () => ({
+            sessions: [
+              { name: "prod-live", windows: 1, attached: false, createdAt: 1, ssh: true },
+              { name: "prod-dead", windows: 1, attached: false, createdAt: 1, ssh: false },
+            ],
+          }),
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+
+    await screen.findByText(/example\.com/);
+    await screen.findByText("Tmux sessions");
+    fireEvent.click(screen.getByRole("button", { name: "Expand tmux sessions for prod" }));
+    const chat = await screen.findByRole("button", {
+      name: 'Chat about prod via tmux session "prod-live"',
+    });
+    expect(
+      screen.queryByRole("button", { name: 'Chat about prod via tmux session "prod-dead"' }),
+    ).toBeNull();
+
+    fireEvent.click(chat);
+    await waitFor(() =>
+      expect(spawn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: "proj_1",
+          environment: { type: "project-default" },
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_new" }]),
+    );
+    slot.lifecycle.unmount();
+  });
 });
 
 describe("Remote file editor", () => {

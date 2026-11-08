@@ -150,6 +150,8 @@ export const tmuxSessionSchema = z.object({
   windows: z.number().int().min(0),
   attached: z.boolean(),
   createdAt: z.number().int().min(0).nullable(),
+  /** True when the pane's foreground process is still `ssh` (connected to the mount's host). */
+  ssh: z.boolean(),
 });
 
 export type TmuxSession = z.infer<typeof tmuxSessionSchema>;

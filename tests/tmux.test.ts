@@ -2,6 +2,7 @@
 // no tmux binary needed.
 import { describe, expect, it } from "vitest";
 import {
+  buildTmuxChatPrompt,
   isTmuxSessionGone,
   parseTmuxList,
   shellQuote,
@@ -55,9 +56,29 @@ describe("parseTmuxList", () => {
       }),
     );
     expect(result).toEqual([
-      { name: "prod", windows: 3, attached: true, createdAt: 1700000000000 },
-      { name: "stage", windows: 1, attached: false, createdAt: 1700000005000 },
+      { name: "prod", windows: 3, attached: true, createdAt: 1700000000000, ssh: false },
+      { name: "stage", windows: 1, attached: false, createdAt: 1700000005000, ssh: false },
     ]);
+  });
+  it("marks sessions whose live pane still runs ssh", () => {
+    const result = parseTmuxList(
+      exec({ stdout: "dev-127:1:0:1700000000\nsit_111:1:1:1700000005\n" }),
+      exec({
+        stdout: [
+          "dev-127:ssh:0",
+          "sit_111:bash:0",
+          "sit_111:ssh:1",
+        ].join("\n"),
+      }),
+    );
+    expect(result.map((session) => session.ssh)).toEqual([true, false]);
+  });
+  it("keeps ssh false when the pane listing fails", () => {
+    const result = parseTmuxList(
+      exec({ stdout: "dev-127:1:0:1700000000\n" }),
+      exec({ code: 1, stderr: "no server running" }),
+    );
+    expect(result[0]?.ssh).toBe(false);
   });
   it("returns an empty list when there is no tmux server", () => {
     expect(
@@ -127,5 +148,27 @@ describe("createConnectProbe", () => {
     } finally {
       removeConnectProbe(probe);
     }
+  });
+});
+
+describe("buildTmuxChatPrompt", () => {
+  it("embeds the remote target, the session, and the tmux workflow", () => {
+    const prompt = buildTmuxChatPrompt({
+      mount: "dev-127",
+      user: "devops",
+      host: "10.0.7.127",
+      port: 2222,
+      session: "dev-127",
+    });
+    expect(prompt).toContain("devops@10.0.7.127:2222");
+    expect(prompt).toContain('"dev-127"');
+    expect(prompt).toContain("tmux capture-pane -p -t 'dev-127' -S -60");
+    expect(prompt).toContain("tmux send-keys -t 'dev-127' -l");
+    expect(prompt).toContain("Do NOT open a new SSH connection");
+  });
+  it("omits the port when the mount has none", () => {
+    expect(buildTmuxChatPrompt({ mount: "m", user: "", host: "example", session: "m" })).toContain(
+      "example (mount",
+    );
   });
 });

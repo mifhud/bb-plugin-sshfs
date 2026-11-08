@@ -2,7 +2,15 @@
 // browser on the right. Configuration is stored in the plugin's `configs`
 // setting (JSON); secrets stay server-side.
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { experimental_saveFile, experimental_useAppPanel, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  experimental_saveFile,
+  experimental_useAppPanel,
+  useBbContext,
+  useBbNavigate,
+  useRealtime,
+  useRpc,
+  useSdk,
+} from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../server";
 import { type ConfigView, type SshFsConfig, type TmuxSession, SSHF_CHANGED } from "../contract";
@@ -14,7 +22,7 @@ import { ConfigDialog, type PasswordAction } from "./config-dialog";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ImportDialog } from "./import-dialog";
 import type { ConnectionEntry } from "../lib/connection-file";
-import { tmuxSessionNameForHost } from "../lib/tmux";
+import { buildTmuxChatPrompt, tmuxSessionNameForHost } from "../lib/tmux";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,7 +60,9 @@ function useConfigs() {
 export function SshFsPage({ subPath }: { subPath: string }) {
   const rpc = useRpc<typeof rpcContract>();
   const { configs, error, reload } = useConfigs();
-
+  const sdk = useSdk();
+  const { projectId } = useBbContext();
+  const navigate = useBbNavigate();
   const [selected, setSelected] = useState<string | null>(null);
   const [busyName, setBusyName] = useState<string | null>(null);
   const [testingName, setTestingName] = useState<string | null>(null);
@@ -63,6 +73,8 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [tmuxExpanded, setTmuxExpanded] = useState<Record<string, boolean>>({});
   const [tmuxCreate, setTmuxCreate] = useState<{ mount: string; initial: string } | null>(null);
   const [tmuxDelete, setTmuxDelete] = useState<{ mount: string; session: string } | null>(null);
+  /** `mount:session` of the tmux row whose chat thread is being created. */
+  const [chatBusy, setChatBusy] = useState<string | null>(null);
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ConfigView | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -134,7 +146,41 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     },
     [rpc, loadTmuxSessions, toast],
   );
-  
+
+  const startTmuxChat = useCallback(
+    async (config: ConfigView, session: TmuxSession) => {
+      const key = `${config.name}:${session.name}`;
+      const prompt = buildTmuxChatPrompt({
+        mount: config.name,
+        user: config.user ?? "",
+        host: config.host,
+        port: config.port,
+        session: session.name,
+      });
+      if (projectId === null) {
+        // No project selected for this surface: fall back to the New thread
+        // screen with the chat prompt prefilled; the user sends it.
+        navigate.toCompose({ initialPrompt: prompt, focusPrompt: true });
+        return;
+      }
+      setChatBusy(key);
+      try {
+        const thread = await sdk.threads.spawn({
+          projectId,
+          prompt,
+          title: `SSH: ${config.name} (${session.name})`,
+          environment: { type: "project-default" },
+        });
+        navigate.toThread(thread.id);
+      } catch (cause) {
+        toast.error(`Failed to start SSH chat: ${errorMessage(cause)}`);
+      } finally {
+        setChatBusy(null);
+      }
+    },
+    [navigate, projectId, sdk, toast],
+  );
+
   const sessionTitle = (session: TmuxSession) =>
     `${session.name}${session.attached ? " (attached)" : ""}`;
 
@@ -601,6 +647,19 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                                           </span>
                                         )}
                                       </button>
+                                      {session.ssh && (
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          className="size-6 text-muted-foreground hover:text-foreground"
+                                          disabled={chatBusy === `${config.name}:${session.name}`}
+                                          aria-label={`Chat about ${config.name} via tmux session "${session.name}"`}
+                                          title="Chat in a new BB thread through this tmux session"
+                                          onClick={() => void startTmuxChat(config, session)}
+                                        >
+                                          <Icon name="MessageSquarePlus" className="size-3" />
+                                        </Button>
+                                      )}
                                       <Button
                                         variant="ghost"
                                         size="icon"

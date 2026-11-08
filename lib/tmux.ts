@@ -15,6 +15,8 @@ export interface TmuxSession {
   attached: boolean;
   /** Creation time in ms since epoch, or null when unparseable. */
   createdAt: number | null;
+  /** True when the pane's foreground process is still `ssh` (connected to the mount's host). */
+  ssh: boolean;
 }
 
 /** Result of running one command over SSH. */
@@ -38,10 +40,16 @@ export function shellQuote(value: string): string {
 
 /**
  * Parse `tmux list-sessions -F '#{session_name}:#{session_windows}:#{session_attached}:#{session_created}'`
- * output. Returns an empty list when there is no tmux server (the common
- * first-use case on a host). Throws on genuine command errors.
+ * output, augmented with `tmux list-panes -a -F
+ * '#{session_name}:#{pane_current_command}:#{pane_dead}'` when given.
+ * Returns an empty list when there is no tmux server (the common first-use
+ * case on a host). Throws on genuine command errors.
+ *
+ * A session is marked `ssh: true` when any of its panes is alive and its
+ * foreground command is `ssh` — the state `tmux_create` leaves behind, and
+ * the only sessions the "chat about this host" action offers.
  */
-export function parseTmuxList(result: TmuxExecResult): TmuxSession[] {
+export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): TmuxSession[] {
   const { code, stdout, stderr } = result;
   if (code !== 0) {
     const message = (stderr ?? "").trim();
@@ -56,6 +64,7 @@ export function parseTmuxList(result: TmuxExecResult): TmuxSession[] {
     throw new Error(`tmux list-sessions failed (exit ${code}): ${message}`);
   }
 
+  const sshSessions = parseSshPanes(panes);
   const sessions: TmuxSession[] = [];
   for (const line of stdout.split("\n")) {
     if (line === "") continue;
@@ -68,9 +77,24 @@ export function parseTmuxList(result: TmuxExecResult): TmuxSession[] {
       windows: Number.isFinite(windows) ? windows : 0,
       attached: attachedRaw === "1",
       createdAt: Number.isFinite(created) ? created : null,
+      ssh: sshSessions.has(name),
     });
   }
   return sessions;
+}
+
+/** Session names with at least one live pane whose foreground command is `ssh`. */
+function parseSshPanes(result: TmuxExecResult | undefined): Set<string> {
+  const names = new Set<string>();
+  if (result === undefined || result.code !== 0) return names;
+  for (const line of result.stdout.split("\n")) {
+    if (line === "") continue;
+    const [name, command, dead] = line.split(":");
+    if (!name || command === undefined) continue;
+    if (dead === "1") continue;
+    if (command === "ssh") names.add(name);
+  }
+  return names;
 }
 
 /**
@@ -82,4 +106,37 @@ const TMUX_GONE_RE = /no server running|error connecting to|can't find session|n
 
 export function isTmuxSessionGone(result: TmuxExecResult): boolean {
   return result.code !== 0 && TMUX_GONE_RE.test(result.stderr ?? "");
+}
+
+export interface TmuxChatTarget {
+  /** The mount's config name (the SSH host this tmux session connects to). */
+  mount: string;
+  /** SSH user (empty when the mount has none). */
+  user: string;
+  /** SSH host. */
+  host: string;
+  /** SSH port (undefined when the mount has none). */
+  port?: number;
+  /** The local tmux session already running `ssh` to the host. */
+  session: string;
+}
+
+/**
+ * Build the prompt that starts a BB thread which talks to an SSH host through
+ * an existing local tmux session (the ssh-remote-tmux workflow). The agent is
+ * told to run commands in the session, not to open a second connection, and
+ * to confirm destructive commands before executing them.
+ */
+export function buildTmuxChatPrompt(target: TmuxChatTarget): string {
+  const remote = target.user ? `${target.user}@${target.host}` : target.host;
+  const portSuffix = target.port === undefined ? "" : `:${target.port}`;
+  return [
+    `Talk to the SSH host ${remote}${portSuffix} (mount "${target.mount}") through the existing local tmux session "${target.session}". Do NOT open a new SSH connection; drive the session with tmux:`,
+    `- Read output:  tmux capture-pane -p -t ${shellQuote(target.session)} -S -60`,
+    `- Send a command:  tmux send-keys -t ${shellQuote(target.session)} -l <command>`,
+    `  then  tmux send-keys -t ${shellQuote(target.session)} Enter`,
+    `  then poll capture-pane until the shell prompt returns, and report the output.`,
+    ``,
+    `If the ssh-remote-tmux skill is available, load it and follow its workflow instead. Confirm any destructive or state-changing command with me before running it in the session.`,
+  ].join("\n");
 }
