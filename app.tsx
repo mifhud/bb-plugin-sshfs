@@ -60,6 +60,26 @@ const UploadGlyph: ComponentType<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
+const LinkOffGlyph: ComponentType<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+    <path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    <path d="M8 2v3" />
+    <path d="M2 8h3" />
+    <path d="M16 19v3" />
+    <path d="M19 16h3" />
+  </svg>
+);
+
 const ReplaceGlyph: ComponentType<{ className?: string }> = ({ className }) => (
   <svg
     viewBox="0 0 24 24"
@@ -97,6 +117,7 @@ export default definePluginApp((app) => {
   app.experimental_icons.register({ name: "ReplaceAll", component: ReplaceAllGlyph });
   app.experimental_icons.register({ name: "Download", component: DownloadGlyph });
   app.experimental_icons.register({ name: "Upload", component: UploadGlyph });
+  app.experimental_icons.register({ name: "LinkOff", component: LinkOffGlyph });
 
   // "SSH FS" page: mount list + remote file browser.
   app.slots.navPanel({

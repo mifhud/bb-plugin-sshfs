@@ -442,12 +442,13 @@ export function SshFsPage({ subPath }: { subPath: string }) {
           <span className="flex items-center gap-1">
             <Button
               variant="ghost"
-              size="sm"
-              className="h-7 gap-1 text-xs"
+              size="icon"
+              className="size-7"
+              aria-label="Add config"
+              title="Add config"
               onClick={() => setConfigDialog({ mode: "add" })}
             >
               <Icon name="Plus" className="size-3.5" />
-              Add
             </Button>
             <Button
               variant="ghost"
@@ -537,19 +538,28 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                       <div className="mt-1.5 flex items-center gap-1">
                         <Button
                           variant={config.connected ? "outline" : "default"}
-                          size="sm"
-                          className="h-6 flex-1 text-xs"
+                          size="icon"
+                          className="size-7 shrink-0"
                           disabled={busy}
+                          aria-label={config.connected ? "Disconnect" : "Connect"}
+                          title={
+                            busy
+                              ? config.connected
+                                ? "Disconnecting…"
+                                : "Connecting…"
+                              : config.connected
+                                ? `Disconnect ${config.name}`
+                                : `Connect ${config.name}`
+                          }
                           onClick={() => {
                             if (config.connected) void disconnect(config.name);
                             else void connect(config.name);
                           }}
                         >
-                          {busy
-                            ? "…"
-                            : config.connected
-                              ? "Disconnect"
-                              : "Connect"}
+                          <Icon
+                            name={busy ? "Spinner" : config.connected ? "LinkOff" : "Link"}
+                            className={cn("size-3.5", busy && "animate-spin")}
+                          />
                         </Button>
                         <Button
                           variant="ghost"
@@ -557,6 +567,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           className="size-7"
                           disabled={testingName === config.name}
                           aria-label={`Test ${config.name}`}
+                          title={`Test connection to ${config.name}`}
                           onClick={() => void testConnection(config.name)}
                         >
                           <Icon
@@ -572,6 +583,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           size="icon"
                           className="size-7"
                           aria-label={`Edit ${config.name}`}
+                          title={`Edit ${config.name}`}
                           onClick={() => setConfigDialog({ mode: "edit", config })}
                         >
                           <Icon name="EditFile" className="size-3.5 text-muted-foreground" />
@@ -581,6 +593,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           size="icon"
                           className="size-7 text-muted-foreground hover:text-destructive"
                           aria-label={`Delete ${config.name}`}
+                          title={`Delete ${config.name}`}
                           onClick={() => setConfirmDelete(config)}
                         >
                           <Icon name="Trash2" className="size-3.5" />
@@ -602,6 +615,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                                 size="icon"
                                 className="size-7"
                                 aria-label={`New tmux session for ${config.name}`}
+                                title={`New tmux session for ${config.name}`}
                                 onClick={() =>
                                   setTmuxCreate({ mount: config.name, initial: defaultTmuxName(config.name) })
                                 }
@@ -616,6 +630,9 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                                   tmuxExpanded[config.name]
                                     ? `Collapse tmux sessions for ${config.name}`
                                     : `Expand tmux sessions for ${config.name}`
+                                }
+                                title={
+                                  tmuxExpanded[config.name] ? "Collapse tmux sessions" : "Expand tmux sessions"
                                 }
                                 onClick={() =>
                                   setTmuxExpanded((s) => ({
@@ -675,6 +692,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                                         size="icon"
                                         className="size-6 text-muted-foreground hover:text-destructive"
                                         aria-label={`Delete tmux session "${session.name}"`}
+                                        title={`Delete tmux session "${session.name}"`}
                                         onClick={() => setTmuxDelete({ mount: config.name, session: session.name })}
                                       >
                                         <Icon name="Trash2" className="size-3" />

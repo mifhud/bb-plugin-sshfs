@@ -487,6 +487,7 @@ export function RemoteFileEditor({
                 size="icon"
                 className="size-7"
                 aria-label="Reload"
+                title="Reload from server"
                 onClick={reload}
                 disabled={saving}
               >
@@ -496,6 +497,7 @@ export function RemoteFileEditor({
                 size="icon"
                 className="size-7"
                 aria-label="Save"
+                title="Save (Ctrl+S)"
                 onClick={() => void save()}
                 disabled={!dirty || saving}
               >

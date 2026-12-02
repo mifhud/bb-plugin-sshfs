@@ -435,6 +435,7 @@ export function RemoteBrowser({
               type="button"
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover"
               aria-label={isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`}
+              title={isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`}
               onClick={() => toggleExpand(path)}
             >
               <Icon
@@ -474,6 +475,7 @@ export function RemoteBrowser({
                 size="icon"
                 className="size-7"
                 aria-label="Rename"
+                title={`Rename ${entry.name}`}
                 onClick={() => {
                   setDialogError(null);
                   setDialog({ kind: "rename", entry, path });
@@ -486,6 +488,7 @@ export function RemoteBrowser({
                 size="icon"
                 className="size-7 text-muted-foreground hover:text-destructive"
                 aria-label="Delete"
+                title={`Delete ${entry.name}`}
                 onClick={() => setConfirmDelete({ entry, path })}
               >
                 <Icon name="Trash2" className="size-3.5" />
@@ -578,6 +581,7 @@ export function RemoteBrowser({
               <button
                 type="button"
                 aria-label="Clear filter"
+                title="Clear filter"
                 className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 onClick={() => setFilter("")}
               >
@@ -585,7 +589,7 @@ export function RemoteBrowser({
               </button>
             )}
           </div>
-          <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh" onClick={invalidate}>
+          <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh" title="Refresh" onClick={invalidate}>
             <Icon name="ArrowReloadHorizontal" className="size-3.5" />
           </Button>
         </div>
