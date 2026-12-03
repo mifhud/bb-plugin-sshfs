@@ -39,7 +39,7 @@ import {
 import { contentDisposition, createFolderZip, downloadName } from "./lib/download";
 import { isBinaryBuffer, resolveRemote } from "./lib/paths";
 import { isTmuxMissing, isTmuxSessionGone, parseTmuxList, shellQuote, tmuxSessionNameForHost, TMUX_MISSING_MESSAGE } from "./lib/tmux";
-import { connectProbeReady, createConnectProbe, removeConnectProbe, runTmux } from "./lib/tmux-server";
+import { connectProbeReady, createConnectProbe, removeConnectProbe, runTmux, type ConnectProbe } from "./lib/tmux-server";
 import { ShellChannel, SftpManager, type MountInfo, type SftpSession } from "./lib/sftp";
 
 export { rpcContract } from "./contract";
@@ -130,6 +130,94 @@ function streamResponse(
     Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>,
     { headers },
   );
+}
+
+function sleep(ms: number): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, ms);
+  return promise;
+}
+
+/**
+ * Build the local pane command that `ssh`es into a config's host, plus the
+ * connect probe that signals a successful login. Shared by `tmux_create` and
+ * `tmux_reconnect` so a reconnect uses exactly the same connection details.
+ */
+function buildTmuxSshCommand(
+  config: SshFsConfig,
+  secret: { password?: string; passphrase?: string },
+): { sshCmd: string; probe: ConnectProbe } {
+  const port = config.port ?? 22;
+  const sshArgs = [
+    "ssh",
+    "-p", String(port),
+    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", "ConnectTimeout=10",
+    // Detect a dropped connection (network glitch) in ~45s instead of leaving
+    // a frozen ssh process behind. Combined with `remain-on-exit=on`, the pane
+    // survives the exit so `tmux_reconnect` can respawn it.
+    "-o", "ServerAliveInterval=15",
+    "-o", "ServerAliveCountMax=3",
+    "-o", "TCPKeepAlive=yes",
+  ];
+  // Mirror `sshConnectConfig`: an explicit key wins, a stored password means
+  // password auth only (no agent keys to fail against first), and otherwise
+  // the local ssh config/agent decides.
+  if (config.keyPath) {
+    sshArgs.push("-i", config.keyPath, "-o", "IdentitiesOnly=yes");
+  } else if (secret.password) {
+    sshArgs.push(
+      "-o", "PubkeyAuthentication=no",
+      "-o", "PreferredAuthentications=password,keyboard-interactive",
+      // One prompt: with the secret wrong, ssh exits and the session dies
+      // instead of re-running the askpass script in a loop forever.
+      "-o", "NumberOfPasswordPrompts=1",
+    );
+  }
+  sshArgs.push(config.user ? `${config.user}@${config.host}` : config.host);
+  // The pane's `ssh` has no terminal to answer a prompt until someone
+  // attaches, so feed the stored password/passphrase through SSH_ASKPASS,
+  // and have `ssh` touch a local marker file after authentication
+  // (LocalCommand runs on the client) — that marker is the success signal,
+  // because the pane's command stays `ssh` even after the remote shell starts.
+  const probeSecret = config.keyPath ? secret.passphrase : secret.password;
+  const probe = createConnectProbe(probeSecret);
+  const probeEnv =
+    probe.askpass === undefined
+      ? ""
+      : `SSH_ASKPASS=${shellQuote(probe.askpass)} SSH_ASKPASS_REQUIRE=force `;
+  sshArgs.push("-o", "PermitLocalCommand=yes", "-o", `LocalCommand=touch ${shellQuote(probe.marker)}`);
+  const sshCmd = `${probeEnv}${sshArgs.map((argument) => shellQuote(argument)).join(" ")}`;
+  return { sshCmd, probe };
+}
+
+/** Outcome of waiting for a tmux pane's ssh handshake. */
+type TmuxConnectOutcome = "connected" | "dead" | "timeout";
+
+/**
+ * Wait for the pane's `ssh` to authenticate (marker), die (dead pane or a
+ * vanished session), or outlast the deadline while still alive (a password
+ * prompt the user can still answer after attaching).
+ */
+async function waitForTmuxConnect(session: string, probe: ConnectProbe): Promise<TmuxConnectOutcome> {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    await sleep(250);
+    if (connectProbeReady(probe)) return "connected";
+    const pane = await runTmux(["list-panes", "-t", session, "-F", "#{pane_dead}"]);
+    if (pane.code !== 0 || pane.stdout.trim() === "1") return "dead";
+  }
+  return "timeout";
+}
+
+/** Last meaningful pane lines, for a connection-failure message. */
+async function capturePaneTail(session: string): Promise<string> {
+  const captured = await runTmux(["capture-pane", "-p", "-t", session, "-S", "-40"]);
+  const lines = captured.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("**") && !/^Warning: /.test(line));
+  return lines.length === 0 ? "" : ` Last output: ${lines.slice(-3).join(" / ")}.`;
 }
 
 export default async function plugin(bb: BbPluginApi): Promise<void> {
@@ -432,14 +520,14 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       }
     }
   }
-/** Open a terminal tab attached to an existing local tmux session. The pane already runs `ssh` to the mount's host (started when the session was created via `tmux_create`). Throws if the session does not exist. */
+/** Open a terminal tab attached to an existing local tmux session. The pane already runs `ssh` to the mount's host (started when the session was created via `tmux_create`). Throws if the session does not exist. `attach-session` (not `new-session -A`) is deliberate: if the session vanished between the check and the spawn, a missing target errors instead of silently creating a bare shell with no `ssh`. */
 async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: string }> {
   const exists = await runTmux(["has-session", "-t", tmuxSession]);
   if (exists.code !== 0) {
     throw new Error(`tmux session "${tmuxSession}" does not exist. It may have been closed manually — refresh the mounts panel or create it again.`);
   }
   const sessionId = randomUUID();
-  const proc = spawn("script", ["-qfc", `tmux new-session -A -s ${shellQuote(tmuxSession)}`, "/dev/null"], {
+  const proc = spawn("script", ["-qfc", `tmux attach-session -t ${shellQuote(tmuxSession)}`, "/dev/null"], {
     stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, TERM: "screen-256color" },
   });
@@ -714,48 +802,15 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       const session = requested ?? tmuxSessionNameForHost(config.host);
       const port = config.port ?? 22;
       const secret = secrets[config.name] ?? {};
-      const sshArgs = [
-        "ssh",
-        "-p", String(port),
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "ConnectTimeout=10",
-      ];
-      // Mirror `sshConnectConfig`: an explicit key wins, a stored password
-      // means password auth only (no agent keys to fail against first), and
-      // otherwise the local ssh config/agent decides.
-      if (config.keyPath) {
-        sshArgs.push("-i", config.keyPath, "-o", "IdentitiesOnly=yes");
-      } else if (secret.password) {
-        sshArgs.push(
-          "-o", "PubkeyAuthentication=no",
-          "-o", "PreferredAuthentications=password,keyboard-interactive",
-          // One prompt: with the secret wrong, ssh exits and the session dies
-          // instead of re-running the askpass script in a loop forever.
-          "-o", "NumberOfPasswordPrompts=1",
-        );
-      }
-      sshArgs.push(config.user ? `${config.user}@${config.host}` : config.host);
-      // The pane's `ssh` has no terminal to answer a prompt until someone
-      // attaches, so feed the stored password/passphrase through SSH_ASKPASS,
-      // and have `ssh` touch a local marker file after authentication
-      // (LocalCommand runs on the client) — that marker is the success signal,
-      // because the pane's command stays `ssh` even after the remote shell
-      // starts.
-      const probeSecret = config.keyPath ? secret.passphrase : secret.password;
-      const probe = createConnectProbe(probeSecret);
-      const probeEnv = probe.askpass === undefined
-        ? ""
-        : `SSH_ASKPASS=${shellQuote(probe.askpass)} SSH_ASKPASS_REQUIRE=force `;
-      sshArgs.push("-o", "PermitLocalCommand=yes", "-o", `LocalCommand=touch ${shellQuote(probe.marker)}`);
-      const sshCmd = `${probeEnv}${sshArgs.map((argument) => shellQuote(argument)).join(" ")}`;
+      const { sshCmd, probe } = buildTmuxSshCommand(config, secret);
       try {
         // Create a detached local tmux session, then respawn its pane with the
-        // `ssh` command. Two tmux-specific orders matter here: the window is
-        // created without a command first so `remain-on-exit` can be set
-        // BEFORE ssh starts (a fast auth failure would otherwise destroy the
-        // pane — and its output — before the option lands), and the option is
-        // switched back off after the probe so a later ssh exit closes the
-        // session normally instead of leaving a dead pane behind.
+        // `ssh` command. The window is created without a command first so
+        // `remain-on-exit` can be set BEFORE ssh starts (a fast auth failure
+        // would otherwise destroy the pane — and its output — before the
+        // option lands). `remain-on-exit` stays on afterwards: when ssh exits
+        // (a dropped connection), the pane and session survive as a dead pane
+        // that `tmux_reconnect` can respawn.
         const create = await runTmux(["new-session", "-d", "-s", session]);
         if (create.code !== 0) {
           if (isTmuxMissing(create)) throw new Error(TMUX_MISSING_MESSAGE);
@@ -774,41 +829,12 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
             `tmux respawn-pane failed (exit ${respawn.code}): ${respawn.stderr?.trim() ?? ""}`,
           );
         }
-        // Wait for one of: the connection marker (authenticated, done — well
-        // before the deadline on a healthy host), the pane dying (connection
-        // or auth failure, exit early with its last output), or the deadline
-        // (still alive: ssh may be waiting for a password prompt the user can
-        // answer after attaching — treat as success).
-        const sleep = (ms: number) => {
-          const { promise, resolve } = Promise.withResolvers<void>();
-          setTimeout(resolve, ms);
-          return promise;
-        };
-        const deadline = Date.now() + 15_000;
-        let failed = false;
-        let markerSeen = false;
-        while (Date.now() < deadline) {
-          await sleep(250);
-          if (connectProbeReady(probe)) {
-            markerSeen = true;
-            break;
-          }
-          const pane = await runTmux(["list-panes", "-t", session, "-F", "#{pane_dead}"]);
-          if (pane.code !== 0 || pane.stdout.trim() === "1") {
-            failed = true; // session vanished or ssh exited
-            break;
-          }
-        }
-        if (markerSeen === false && failed) {
-          // Let ssh's final stderr ("Permission denied", …) reach the pane
-          // before capturing it, and drop OpenSSH's post-quantum warning noise.
+        const outcome = await waitForTmuxConnect(session, probe);
+        if (outcome === "dead") {
+          // Let ssh's final stderr ("Permission denied", ...) reach the pane
+          // before capturing it.
           await sleep(200);
-          const captured = await runTmux(["capture-pane", "-p", "-t", session, "-S", "-40"]);
-          const lines = captured.stdout
-            .split("\n")
-            .map((line) => line.trim())
-            .filter((line) => line !== "" && !line.startsWith("**") && !/^Warning: /.test(line));
-          const detail = lines.length === 0 ? "" : ` Last output: ${lines.slice(-3).join(" / ")}.`;
+          const detail = await capturePaneTail(session);
           // Best-effort rollback; the session may already be gone.
           await runTmux(["kill-session", "-t", session]);
           throw new Error(
@@ -820,8 +846,50 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
               : ""),
           );
         }
-        await runTmux(["set-option", "-w", "-t", session, "remain-on-exit", "off"]);
         return { session, created: true };
+      } finally {
+        removeConnectProbe(probe);
+      }
+    },
+    tmux_reconnect: async ({ name, session }) => {
+      const values = await settings.get();
+      if (!values.enableTmux) {
+        throw new Error("tmux sessions are disabled in SSH FS plugin settings");
+      }
+      const { configs, secrets } = await loadState();
+      const config = configs.find((candidate) => candidate.name === name);
+      if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
+      const exists = await runTmux(["has-session", "-t", session]);
+      if (exists.code !== 0) {
+        throw new Error(
+          `tmux session "${session}" no longer exists. Create it again from the mounts panel.`,
+        );
+      }
+      const port = config.port ?? 22;
+      const secret = secrets[config.name] ?? {};
+      const { sshCmd, probe } = buildTmuxSshCommand(config, secret);
+      try {
+        // Respawn the pane with the same ssh command, restarting the dropped
+        // connection without recreating the session (its window layout and
+        // other state survive).
+        await runTmux(["set-option", "-w", "-t", session, "remain-on-exit", "on"]);
+        const respawn = await runTmux(["respawn-pane", "-k", "-t", session, sshCmd]);
+        if (respawn.code !== 0) {
+          throw new Error(
+            `tmux respawn-pane failed (exit ${respawn.code}): ${respawn.stderr?.trim() ?? ""}`,
+          );
+        }
+        const outcome = await waitForTmuxConnect(session, probe);
+        if (outcome === "dead") {
+          await sleep(200);
+          const detail = await capturePaneTail(session);
+          throw new Error(
+            `Could not reconnect SSH in tmux session "${session}" (` +
+            `${config.user ? config.user + "@" : ""}${config.host}:${port}).${detail} ` +
+            "Check the network, the mount's host, user, port, and key.",
+          );
+        }
+        return { reconnected: true };
       } finally {
         removeConnectProbe(probe);
       }

@@ -133,6 +133,10 @@ describe("RPC", () => {
     ).rejects.toThrow(/tmux sessions are disabled in SSH FS plugin settings/);
 
     await expect(
+      callRpc(harness, "tmux_reconnect", { name: "prod", session: "test" }),
+    ).rejects.toThrow(/tmux sessions are disabled in SSH FS plugin settings/);
+
+    await expect(
       callRpc(harness, "tmux_delete", { name: "prod", session: "test" }),
     ).rejects.toThrow(/tmux sessions are disabled in SSH FS plugin settings/);
   });

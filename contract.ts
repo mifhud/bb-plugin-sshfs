@@ -169,6 +169,12 @@ export const tmuxSessionSchema = z.object({
   createdAt: z.number().int().min(0).nullable(),
   /** True when the pane's foreground process is still `ssh` (connected to the mount's host). */
   ssh: z.boolean(),
+  /**
+   * Coarse pane health: `connected` (live ssh pane), `disconnected` (an ssh
+   * pane exited under `remain-on-exit`, e.g. a network drop), `idle` (a live
+   * local shell with no ssh), or `unknown` (pane listing unavailable).
+   */
+  health: z.enum(["connected", "disconnected", "idle", "unknown"]),
 });
 
 export type TmuxSession = z.infer<typeof tmuxSessionSchema>;
@@ -336,6 +342,16 @@ export const rpcContract = defineRpcContract({
       session: tmuxSessionNameSchema,
       created: z.boolean(),
     }),
+  },
+  /** Re-run the pane's `ssh` in an existing local tmux session whose ssh
+   * connection dropped (network glitch): respawns the pane with the same
+   * connection command, so the user reconnects without recreating the session. */
+  tmux_reconnect: {
+    input: z.object({
+      name: mountNameSchema,
+      session: tmuxSessionNameSchema,
+    }),
+    output: z.object({ reconnected: z.boolean() }),
   },
   /** Kill one tmux session running locally on the machine running bb. */
   tmux_delete: {

@@ -88,6 +88,8 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [tmuxMissing, setTmuxMissing] = useState<{ mount: string } | null>(null);
   /** `mount:session` of the tmux row whose chat thread is being created. */
   const [chatBusy, setChatBusy] = useState<string | null>(null);
+  /** `mount:session` of the tmux row whose ssh connection is being reconnected. */
+  const [tmuxReconnectBusy, setTmuxReconnectBusy] = useState<string | null>(null);
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ConfigView | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -169,6 +171,27 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       } catch (cause) {
         toast.error(`Failed to delete tmux session: ${errorMessage(cause)}`);
       } finally {
+        await loadTmuxSessions(name);
+      }
+    },
+    [rpc, loadTmuxSessions, toast],
+  );
+
+  /**
+   * Reconnect a tmux session whose ssh connection dropped (network glitch):
+   * respawns the pane's ssh in place, keeping the session and its layout.
+   */
+  const reconnectTmuxSession = useCallback(
+    async (name: string, sessionName: string) => {
+      const key = `${name}:${sessionName}`;
+      setTmuxReconnectBusy(key);
+      try {
+        await rpc.call("tmux_reconnect", { name, session: sessionName });
+        toast.success(`Reconnected tmux session "${sessionName}"`);
+      } catch (cause) {
+        toast.error(`Failed to reconnect tmux session: ${errorMessage(cause)}`);
+      } finally {
+        setTmuxReconnectBusy(null);
         await loadTmuxSessions(name);
       }
     },
@@ -744,7 +767,28 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                                           attached
                                         </span>
                                       ) : null}
+                                      {session.health === "disconnected" ? (
+                                        <span
+                                          className="shrink-0 rounded bg-amber-500/10 px-1 py-0.5 text-[10px] leading-none text-amber-600 dark:text-amber-400"
+                                          title="SSH connection dropped (the session is still alive)"
+                                        >
+                                          ssh down
+                                        </span>
+                                      ) : null}
                                     </button>
+                                    {session.health === "disconnected" ? (
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="size-6 text-amber-600 hover:text-amber-500 dark:text-amber-400"
+                                        disabled={tmuxReconnectBusy === `${config.name}:${session.name}`}
+                                        aria-label={`Reconnect SSH for tmux session "${session.name}"`}
+                                        title="Reconnect the dropped SSH connection (keeps the session)"
+                                        onClick={() => void reconnectTmuxSession(config.name, session.name)}
+                                      >
+                                        <Icon name="RefreshCw" className="size-3" />
+                                      </Button>
+                                    ) : null}
                                     {session.ssh ? (
                                       <Button
                                         variant="ghost"
@@ -916,7 +960,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       <ConfirmDialog
         open={tmuxDelete !== null}
         title={`Delete tmux session "${tmuxDelete?.session ?? ""}"?`}
-        description="This kills the tmux session on the remote host. Processes inside tmux keep running; only the session is destroyed."
+        description="This kills the local tmux session and its SSH connection. Anything running in the remote shell stops; the mount itself is unaffected."
         confirmLabel="Delete"
         onConfirm={() => {
           const target = tmuxDelete;

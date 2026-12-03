@@ -152,6 +152,12 @@ bb sshfs disconnect prod
   are not subject to those caps (each chunk is capped at 512 KiB).
 - Connections idle-close after `idleTimeoutSeconds` (default 60 s; 0 keeps
   them open) and reconnect on the next operation.
+- Tmux sessions live on the machine running bb, and their pane runs `ssh`. The
+  pane uses `ServerAliveInterval`/`TCPKeepAlive`, so a dropped connection
+  (network glitch) is detected in ~45 s; `remain-on-exit` keeps the session
+  alive as a dead pane. A dropped session shows **ssh down** with a
+  **Reconnect** button that respawns the pane's `ssh` in place, without
+  recreating the session.
 - The page remembers each mount's session: the last directory browsed is
   restored when you come back or switch tabs, and a mount that was connected
   recently is auto-reconnected silently on return instead of forcing a manual

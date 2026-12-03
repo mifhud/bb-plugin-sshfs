@@ -5,6 +5,16 @@
 // through `tmux` on the local machine, so `tmux ls` and `tmux attach -t
 // <name>` outside bb show and reach the same sessions listed in the SSH FS
 // page. Inside a tmux tab, the pane runs `ssh` to the mount's host.
+/**
+ * Connection health of a tmux session's pane, derived from `list-panes`:
+ * - `connected`: a live pane whose foreground process is still `ssh`.
+ * - `disconnected`: a pane exited while `remain-on-exit` held it (the ssh
+ *   connection dropped or was closed) — the session survives, ssh does not.
+ * - `idle`: a live session with no `ssh` pane (a plain local shell).
+ * - `unknown`: the pane listing was unavailable, so health cannot be told.
+ */
+export type TmuxHealth = "connected" | "disconnected" | "idle" | "unknown";
+
 /** One tmux session as reported by `tmux list-sessions`. */
 export interface TmuxSession {
   /** Unique session name on the host. */
@@ -17,6 +27,8 @@ export interface TmuxSession {
   createdAt: number | null;
   /** True when the pane's foreground process is still `ssh` (connected to the mount's host). */
   ssh: boolean;
+  /** Coarse connection health of the session's pane (see `TmuxHealth`). */
+  health: TmuxHealth;
 }
 
 /** Result of running one command over SSH. */
@@ -61,7 +73,9 @@ export function isTmuxMissing(result: TmuxExecResult): boolean {
  *
  * A session is marked `ssh: true` when any of its panes is alive and its
  * foreground command is `ssh` — the state `tmux_create` leaves behind, and
- * the only sessions the "chat about this host" action offers.
+ * the only sessions the "chat about this host" action offers. Its `health`
+ * also distinguishes a live ssh pane (`connected`) from a pane that exited
+ * under `remain-on-exit` after a network drop (`disconnected`).
  */
 export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): TmuxSession[] {
   const { code, stdout, stderr } = result;
@@ -78,7 +92,7 @@ export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): T
     throw new Error(`tmux list-sessions failed (exit ${code}): ${message}`);
   }
 
-  const sshSessions = parseSshPanes(panes);
+  const paneInfo = parsePaneInfo(panes);
   const sessions: TmuxSession[] = [];
   for (const line of stdout.split("\n")) {
     if (line === "") continue;
@@ -86,29 +100,42 @@ export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): T
     if (!name) continue;
     const windows = Number(windowsRaw);
     const created = createdRaw === undefined ? null : Number(createdRaw) * 1000;
+    const info = paneInfo.get(name);
+    const ssh = info?.ssh === true;
+    const health: TmuxHealth =
+      info === undefined
+        ? "unknown"
+        : ssh
+          ? "connected"
+          : info.dead
+            ? "disconnected"
+            : "idle";
     sessions.push({
       name,
       windows: Number.isFinite(windows) ? windows : 0,
       attached: attachedRaw === "1",
       createdAt: Number.isFinite(created) ? created : null,
-      ssh: sshSessions.has(name),
+      ssh,
+      health,
     });
   }
   return sessions;
 }
 
-/** Session names with at least one live pane whose foreground command is `ssh`. */
-function parseSshPanes(result: TmuxExecResult | undefined): Set<string> {
-  const names = new Set<string>();
-  if (result === undefined || result.code !== 0) return names;
+/** Per-session pane signals: whether a live `ssh` pane exists and whether any pane died. */
+function parsePaneInfo(result: TmuxExecResult | undefined): Map<string, { ssh: boolean; dead: boolean }> {
+  const info = new Map<string, { ssh: boolean; dead: boolean }>();
+  if (result === undefined || result.code !== 0) return info;
   for (const line of result.stdout.split("\n")) {
     if (line === "") continue;
     const [name, command, dead] = line.split(":");
     if (!name || command === undefined) continue;
-    if (dead === "1") continue;
-    if (command === "ssh") names.add(name);
+    const entry = info.get(name) ?? { ssh: false, dead: false };
+    if (dead === "1") entry.dead = true;
+    else if (command === "ssh") entry.ssh = true;
+    info.set(name, entry);
   }
-  return names;
+  return info;
 }
 
 /**

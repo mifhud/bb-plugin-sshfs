@@ -58,8 +58,8 @@ describe("parseTmuxList", () => {
       }),
     );
     expect(result).toEqual([
-      { name: "prod", windows: 3, attached: true, createdAt: 1700000000000, ssh: false },
-      { name: "stage", windows: 1, attached: false, createdAt: 1700000005000, ssh: false },
+      { name: "prod", windows: 3, attached: true, createdAt: 1700000000000, ssh: false, health: "unknown" },
+      { name: "stage", windows: 1, attached: false, createdAt: 1700000005000, ssh: false, health: "unknown" },
     ]);
   });
   it("marks sessions whose live pane still runs ssh", () => {
@@ -74,13 +74,24 @@ describe("parseTmuxList", () => {
       }),
     );
     expect(result.map((session) => session.ssh)).toEqual([true, false]);
+    // A live ssh pane is connected; a session left with only a dead pane is
+    // disconnected, not idle.
+    expect(result.map((session) => session.health)).toEqual(["connected", "disconnected"]);
   });
-  it("keeps ssh false when the pane listing fails", () => {
+  it("reports idle for a live local shell with no ssh pane", () => {
+    const result = parseTmuxList(
+      exec({ stdout: "scratch:1:0:1700000000\n" }),
+      exec({ stdout: "scratch:bash:0" }),
+    );
+    expect(result[0]?.health).toBe("idle");
+  });
+  it("keeps health unknown when the pane listing fails", () => {
     const result = parseTmuxList(
       exec({ stdout: "dev-127:1:0:1700000000\n" }),
       exec({ code: 1, stderr: "no server running" }),
     );
     expect(result[0]?.ssh).toBe(false);
+    expect(result[0]?.health).toBe("unknown");
   });
   it("returns an empty list when there is no tmux server", () => {
     expect(
