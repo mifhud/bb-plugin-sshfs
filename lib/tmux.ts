@@ -109,29 +109,24 @@ export function isTmuxSessionGone(result: TmuxExecResult): boolean {
 }
 
 export interface TmuxChatTarget {
-  /** The mount's config name (the SSH host this tmux session connects to). */
-  mount: string;
-  /** SSH user (empty when the mount has none). */
-  user: string;
-  /** SSH host. */
-  host: string;
-  /** SSH port (undefined when the mount has none). */
-  port?: number;
-  /** The local tmux session already running `ssh` to the host. */
+  /**
+   * The local tmux session already running `ssh` to the host. This is the only
+   * detail the prompt carries: host, port, user, and mount names stay out of
+   * it so they are never sent to the model.
+   */
   session: string;
 }
 
 /**
  * Build the prompt that starts a BB thread which talks to an SSH host through
- * an existing local tmux session (the ssh-remote-tmux workflow). The agent is
- * told to run commands in the session, not to open a second connection, and
- * to confirm destructive commands before executing them.
+ * an existing local tmux session (the ssh-remote-tmux workflow). The prompt
+ * names only the tmux session — connection details stay in the plugin — and
+ * tells the agent to run commands in that session, not to open a second
+ * connection, and to confirm destructive commands before executing them.
  */
 export function buildTmuxChatPrompt(target: TmuxChatTarget): string {
-  const remote = target.user ? `${target.user}@${target.host}` : target.host;
-  const portSuffix = target.port === undefined ? "" : `:${target.port}`;
   return [
-    `Talk to the SSH host ${remote}${portSuffix} (mount "${target.mount}") through the existing local tmux session "${target.session}". Do NOT open a new SSH connection; drive the session with tmux:`,
+    `Talk to the remote host through the existing local tmux session "${target.session}". Do NOT open a new SSH connection; drive the session with tmux:`,
     `- Read output:  tmux capture-pane -p -t ${shellQuote(target.session)} -S -60`,
     `- Send a command:  tmux send-keys -t ${shellQuote(target.session)} -l <command>`,
     `  then  tmux send-keys -t ${shellQuote(target.session)} Enter`,

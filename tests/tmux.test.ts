@@ -152,23 +152,19 @@ describe("createConnectProbe", () => {
 });
 
 describe("buildTmuxChatPrompt", () => {
-  it("embeds the remote target, the session, and the tmux workflow", () => {
-    const prompt = buildTmuxChatPrompt({
-      mount: "dev-127",
-      user: "devops",
-      host: "10.0.7.127",
-      port: 2222,
-      session: "dev-127",
-    });
-    expect(prompt).toContain("devops@10.0.7.127:2222");
+  it("names only the tmux session and the tmux workflow", () => {
+    const prompt = buildTmuxChatPrompt({ session: "dev-127" });
     expect(prompt).toContain('"dev-127"');
     expect(prompt).toContain("tmux capture-pane -p -t 'dev-127' -S -60");
     expect(prompt).toContain("tmux send-keys -t 'dev-127' -l");
     expect(prompt).toContain("Do NOT open a new SSH connection");
   });
-  it("omits the port when the mount has none", () => {
-    expect(buildTmuxChatPrompt({ mount: "m", user: "", host: "example", session: "m" })).toContain(
-      "example (mount",
-    );
+  it("leaks no connection details", () => {
+    // Regression guard: host, user, port, and mount names must never reach the
+    // prompt — only the tmux session name identifies the target.
+    const prompt = buildTmuxChatPrompt({ session: "dev-127" });
+    for (const secret of ["10.0.7.127", "devops@", ":2222", "mount ", "password"]) {
+      expect(prompt).not.toContain(secret);
+    }
   });
 });

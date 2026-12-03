@@ -154,13 +154,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const startTmuxChat = useCallback(
     async (config: ConfigView, session: TmuxSession) => {
       const key = `${config.name}:${session.name}`;
-      const prompt = buildTmuxChatPrompt({
-        mount: config.name,
-        user: config.user ?? "",
-        host: config.host,
-        port: config.port,
-        session: session.name,
-      });
+      const prompt = buildTmuxChatPrompt({ session: session.name });
       if (projectId === null) {
         // No project selected for this surface: fall back to the New thread
         // screen with the chat prompt prefilled; the user sends it.
