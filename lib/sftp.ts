@@ -28,6 +28,32 @@ function friendlySftpError(name: string, error: unknown): SftpError {
   return new SftpError(`${name}: ${message}`, { cause: error });
 }
 
+const TRANSPORT_ERROR_CODE =
+  /^(ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|ENOTCONN|ERR_SOCKET_CLOSED)$/;
+const TRANSPORT_ERROR_MESSAGE =
+  /not connected|connection (?:lost|reset|closed)|socket hang up|channel (?:closed|not open)|keepalive (?:timeout|failed)|no response|network is unreachable|broken pipe|timed? ?out|econnreset|econnaborted|econnrefused|etimedout|epipe|enotconn|enetunreach|ehostunreach|err_socket_closed/i;
+
+/**
+ * Whether an operation failed because the SSH transport is gone rather than
+ * because the remote rejected the request. Walks `cause` because SFTP calls
+ * wrap the original error. A transport failure must invalidate the mount so
+ * the next operation reconnects instead of reusing a dead socket.
+ */
+export function isTransportError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== null && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const candidate = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (typeof candidate.code === "string" && TRANSPORT_ERROR_CODE.test(candidate.code)) return true;
+    if (typeof candidate.message === "string" && TRANSPORT_ERROR_MESSAGE.test(candidate.message)) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+  return false;
+}
+
 // -- Promisified ssh2 SFTP primitives ---------------------------------------
 
 function connectClient(options: ConnectConfig): Promise<Client> {
@@ -39,6 +65,11 @@ function connectClient(options: ConnectConfig): Promise<Client> {
   };
   const onReady = () => {
     client.removeListener("error", onError);
+    // Keep a persistent error listener: after the handshake ssh2 can still
+    // emit `error` when the socket breaks, and an EventEmitter `error` with no
+    // listener would crash the server. The `close` event (see `realSession`)
+    // is what drives dead-connection detection.
+    client.on("error", () => undefined);
     resolve(client);
   };
   client.once("ready", onReady);
@@ -128,6 +159,12 @@ export interface SftpSession {
   exec(command: string): Promise<{ stdout: string; stderr: string; code: number | null }>;
   /** Tear down the underlying SSH transport (idempotent). */
   close(): void;
+  /**
+   * Register a listener that fires when the SSH transport closes on its own
+   * (network loss, keepalive timeout, server drop). Deliberate `close()` calls
+   * also emit, so the manager ignores the callback once the mount is closed.
+   */
+  onClose?(callback: () => void): void;
 }
 
 interface ReadDirEntry {
@@ -376,6 +413,10 @@ export function realSession(sftp: SFTPWrapper, client: Client): SftpSession {
       client.end();
     },
 
+    onClose(callback) {
+      client.once("close", callback);
+    },
+
     async shell(cols, rows) {
       const { promise, resolve, reject } = Promise.withResolvers<ShellChannel>();
       client.shell(
@@ -497,6 +538,12 @@ export interface SftpManagerOptions {
   idleTimeoutMs?: number;
   log?: (line: string) => void;
   connectSession?: ConnectSession;
+  /**
+   * Called when a mount's transport closes without an explicit disconnect
+   * (network loss / keepalive timeout), so the host can publish the new,
+   * disconnected state to the UI.
+   */
+  onClose?: (name: string) => void;
 }
 
 /** One connection per mount, lazily opened, idle-closed, config-change aware. */
@@ -506,11 +553,13 @@ export class SftpManager {
   private readonly shells = new Map<string, ShellEntry>();
   private readonly log: (line: string) => void;
   private readonly connectSession: ConnectSession;
+  private readonly onClose: ((name: string) => void) | undefined;
 
   constructor(options: SftpManagerOptions = {}) {
     this.idleTimeoutMs = options.idleTimeoutMs ?? 0;
     this.log = options.log ?? (() => undefined);
     this.connectSession = options.connectSession ?? connectSession;
+    this.onClose = options.onClose;
   }
 
   isConnected(name: string): boolean {
@@ -540,9 +589,26 @@ export class SftpManager {
     const lease = await this.lease(name, config, connectOptions);
     try {
       return await fn(lease.session, lease.root);
+    } catch (error) {
+      // An operation that fails because the transport died must not leave the
+      // dead mount mounted as "connected": invalidate it so the next call
+      // reconnects, and tell the host so the UI can drop to disconnected.
+      if (isTransportError(error)) this.invalidate(name, "transport error");
+      throw error;
     } finally {
       lease.release();
     }
+  }
+
+  /**
+   * Close a mount because its transport is gone. Idempotent, and notifies the
+   * host only when a live mount was actually torn down.
+   */
+  private invalidate(name: string, reason: string): void {
+    const mount = this.mounts.get(name);
+    if (mount === undefined || mount.closed) return;
+    this.closeMount(mount, reason);
+    this.onClose?.(name);
   }
 
   /**
@@ -606,7 +672,7 @@ export class SftpManager {
       );
     }
     const root = await session.expandHome(config.root ?? "/");
-    return {
+    const mount: Mount = {
       name,
       rootRaw: config.root ?? "/",
       session,
@@ -624,6 +690,16 @@ export class SftpManager {
       idleTimer: null,
       closed: false,
     };
+    // A transport that closes on its own (Wi-Fi drop, keepalive timeout, server
+    // restart) marks the mount closed immediately and tells the host, instead
+    // of leaving a zombie that still reads as connected. Deliberate closes set
+    // `closed` first, so this callback is a no-op for them.
+    session.onClose?.(() => {
+      if (mount.closed) return;
+      this.closeMount(mount, "connection lost");
+      this.onClose?.(name);
+    });
+    return mount;
   }
 
   /** Reconnect a mount and return the fresh mount's identity (CLI/UI connect). */

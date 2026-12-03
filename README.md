@@ -152,12 +152,22 @@ bb sshfs disconnect prod
   are not subject to those caps (each chunk is capped at 512 KiB).
 - Connections idle-close after `idleTimeoutSeconds` (default 60 s; 0 keeps
   them open) and reconnect on the next operation.
+- SSH keepalives (`keepaliveInterval` 15 s, `keepaliveCountMax` 3) detect a
+  dropped transport (Wi-Fi drop, NAT timeout) in about 45 s. A dead transport
+  marks the mount disconnected immediately, publishes that state to the page,
+  and is auto-reconnected from its remembered session; when the browser comes
+  back online the page retries dropped mounts instead of requiring a manual
+  disconnect/reconnect. A failed operation on a stale socket also invalidates
+  the mount, so the next call reconnects. Both the loss and the recovery are
+  announced with toasts (`Connection to X lost — reconnecting…` then
+  `Reconnected X`); manually disconnecting does not raise the loss toast.
 - Tmux sessions live on the machine running bb, and their pane runs `ssh`. The
   pane uses `ServerAliveInterval`/`TCPKeepAlive`, so a dropped connection
   (network glitch) is detected in ~45 s; `remain-on-exit` keeps the session
   alive as a dead pane. A dropped session shows **ssh down** with a
   **Reconnect** button that respawns the pane's `ssh` in place, without
-  recreating the session.
+  recreating the session, and a toast announces the drop while the tmux list is
+  being polled.
 - The page remembers each mount's session: the last directory browsed is
   restored when you come back or switch tabs, and a mount that was connected
   recently is auto-reconnected silently on return instead of forcing a manual

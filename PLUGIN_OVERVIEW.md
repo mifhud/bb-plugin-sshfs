@@ -37,11 +37,18 @@ browse, open, edit, and save files on a remote server as if they were local.
 - **Connection reuse + idle close**: one SSH connection per config shared
   across UI and CLI; idle connections close after `idleTimeoutSeconds`
   (default 60 s) and reconnect on the next operation.
+- **Dead-connection recovery**: SSH keepalives (15 s × 3) detect a dropped
+  transport in ~45 s; the mount is marked disconnected (state published to the
+  UI) instead of reading as connected, and the page auto-reconnects from its
+  remembered session. Regaining network retries dropped mounts; a failed
+  operation on a stale socket invalidates the mount so the next call
+  reconnects. Loss and recovery are announced with toasts, while a manual
+  disconnect stays quiet.
 - **Tmux sessions with self-healing ssh**: local tmux sessions run `ssh` in
   their pane with fast dead-connection detection (`ServerAliveInterval` +
   `TCPKeepAlive`). `remain-on-exit` keeps the session alive when ssh drops, and
   the page marks it **ssh down** with a one-click **Reconnect** that respawns
-  the pane's ssh without recreating the session.
+  the pane's ssh without recreating the session (a toast announces the drop).
 
 ## How it works
 

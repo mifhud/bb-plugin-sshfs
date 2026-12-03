@@ -2,7 +2,7 @@
 // implementation (no real SSH needed).
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { realSession, SftpError, SftpManager } from "../lib/sftp";
+import { isTransportError, realSession, SftpError, SftpManager } from "../lib/sftp";
 import type { SftpManagerOptions, SftpSession } from "../lib/sftp";
 
 // -- Memory SFTP wrapper mimicking ssh2's SFTPWrapper callback API -----------
@@ -309,6 +309,78 @@ describe("SftpManager", () => {
       /Connection to u@h failed: timed out/,
     );
     expect(broken.isConnected("dev")).toBe(false);
+  });
+
+  it("marks a mount disconnected when its transport closes on its own", async () => {
+    let fire: (() => void) | undefined;
+    const closedNames: string[] = [];
+    const session: SftpSession = {
+      ...fakeSession([]),
+      onClose: (callback) => {
+        fire = callback;
+      },
+    };
+    const mgr = new SftpManager({
+      connectSession: async () => session,
+      onClose: (name) => closedNames.push(name),
+    });
+    const cfg = { name: "dev", host: "user@host", root: "/" };
+    await mgr.withSession("dev", cfg, {}, () => Promise.resolve());
+    expect(mgr.isConnected("dev")).toBe(true);
+
+    fire?.(); // simulated Wi-Fi drop / keepalive timeout
+    expect(mgr.isConnected("dev")).toBe(false);
+    expect(closedNames).toEqual(["dev"]);
+
+    // A later explicit disconnect must not notify twice.
+    expect(await mgr.disconnect("dev")).toBe(false);
+    expect(closedNames).toEqual(["dev"]);
+    mgr.closeAll();
+  });
+
+  it("invalidates the mount when an operation fails on a dead transport", async () => {
+    const closedNames: string[] = [];
+    let dead = false;
+    const mgr = new SftpManager({
+      connectSession: async () => ({
+        ...fakeSession([]),
+        listDir: async () => {
+          if (dead) throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+          return [];
+        },
+      }),
+      onClose: (name) => closedNames.push(name),
+    });
+    const cfg = { name: "dev", host: "user@host", root: "/" };
+    await mgr.withSession("dev", cfg, {}, (session) => session.listDir("/"));
+    expect(mgr.isConnected("dev")).toBe(true);
+
+    dead = true;
+    await expect(
+      mgr.withSession("dev", cfg, {}, (session) => session.listDir("/")),
+    ).rejects.toThrow(/ECONNRESET/);
+    expect(mgr.isConnected("dev")).toBe(false);
+    expect(closedNames).toEqual(["dev"]);
+    mgr.closeAll();
+  });
+});
+
+// -- transport error classification -------------------------------------------
+
+describe("isTransportError", () => {
+  it("recognizes dead-transport failures and ignores remote rejections", () => {
+    expect(isTransportError(new Error("read ECONNRESET"))).toBe(true);
+    expect(isTransportError(new Error("Client is not connected"))).toBe(true);
+    expect(isTransportError(Object.assign(new Error("x"), { code: "ETIMEDOUT" }))).toBe(true);
+    expect(
+      isTransportError(
+        new SftpError("list /srv: permission denied", {
+          cause: Object.assign(new Error("denied"), { code: 3 }),
+        }),
+      ),
+    ).toBe(false);
+    expect(isTransportError(Object.assign(new Error("not found"), { code: 2 }))).toBe(false);
+    expect(isTransportError("something odd")).toBe(false);
   });
 });
 

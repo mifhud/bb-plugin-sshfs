@@ -11,7 +11,7 @@ import { rpcContract } from "../contract";
 import type { FsEntry, SshFsConfig } from "../contract";
 import { RemoteFileEditor } from "../components/file-editor";
 import { getDirtyDraft, resetDraftStore, setDirtyDraft } from "../components/draft-store";
-import { resetSessionStore } from "../components/session-store";
+import { resetSessionStore, markMountConnected } from "../components/session-store";
 import { resetUploadStore } from "../components/upload-store";
 
 // The host download path (export) is mocked: the page reports success and
@@ -30,6 +30,13 @@ vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
     experimental_copyToClipboard: copyToClipboardMock,
   };
 });
+
+// Sonner renders through a host Toaster that slot tests do not mount; spy on
+// its API so connection-loss/recovery notifications are assertable.
+const { toastMock } = vi.hoisted(() => ({
+  toastMock: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+vi.mock("sonner", () => ({ toast: toastMock }));
 
 const app = await loadPluginApp(() => import("../app"));
 
@@ -77,6 +84,9 @@ beforeEach(() => {
   resetDraftStore();
   resetUploadStore();
   copyToClipboardMock.mockClear();
+  toastMock.success.mockClear();
+  toastMock.error.mockClear();
+  toastMock.info.mockClear();
   window.localStorage.clear();
 });
 afterEach(() => {
@@ -2355,6 +2365,127 @@ describe("SSH FS browser", () => {
     );
     await waitFor(() =>
       expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_new" }]),
+    );
+    slot.lifecycle.unmount();
+  });
+
+  it("toasts a lost mount connection and its automatic recovery", async () => {
+    let connected = true;
+    let reconnectCalls = 0;
+    // The mount was connected before, so the page considers it recoverable.
+    markMountConnected("prod");
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW, connected }] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+          mounts_connect: async () => {
+            reconnectCalls += 1;
+            connected = true;
+            return { connected: true, root: "/srv/app", user: "deploy", host: "example.com", port: 22 };
+          },
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: ({ path }: { path: string }) => ({ path, entries: [], truncated: false }),
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_reconnect: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+
+    await slot.findByText(/example\.com/);
+    connected = false;
+    await slot.behavior.emitRealtime("sshfs-changed", {
+      kind: "state",
+      name: "prod",
+      connected: false,
+      reason: "lost",
+    });
+
+    await waitFor(() =>
+      expect(toastMock.info).toHaveBeenCalledWith("Connection to prod lost — reconnecting…"),
+    );
+    await waitFor(() => expect(reconnectCalls).toBe(1));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Reconnected prod"));
+    slot.lifecycle.unmount();
+  });
+
+  it("toasts when a tmux session's ssh connection drops", async () => {
+    let dropped = false;
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: true }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: ({ path }: { path: string }) => ({ path, entries: [], truncated: false }),
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: () => ({
+            sessions: [
+              {
+                name: "prod-live",
+                windows: 1,
+                attached: false,
+                createdAt: 1,
+                ssh: !dropped,
+                health: dropped ? ("disconnected" as const) : ("connected" as const),
+              },
+            ],
+          }),
+          tmux_create: neverCalled,
+          tmux_reconnect: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+
+    await slot.findByText(/example\.com/);
+    fireEvent.click(screen.getByRole("button", { name: "Expand tmux sessions for prod" }));
+    await slot.findByText("prod-live");
+    expect(toastMock.info).not.toHaveBeenCalled();
+
+    // Toggling re-runs the poll effect immediately with the new snapshot.
+    dropped = true;
+    fireEvent.click(screen.getByRole("button", { name: "Collapse tmux sessions for prod" }));
+    await waitFor(() =>
+      expect(toastMock.info).toHaveBeenCalledWith(
+        'SSH connection in tmux session "prod-live" dropped — reconnect to restore it.',
+      ),
     );
     slot.lifecycle.unmount();
   });

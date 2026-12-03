@@ -278,6 +278,14 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   const manager = new SftpManager({
     idleTimeoutMs: 60_000, // replaced once settings load below
     log: (line) => bb.log.debug(line),
+    // A transport that dies on its own (Wi-Fi drop, keepalive timeout) must
+    // surface as disconnected so the page reloads and its auto-reconnect path
+    // can restore the mount instead of showing a stale "connected" badge. The
+    // `reason` lets the page distinguish an unexpected loss from a manual
+    // disconnect, which also publishes `connected: false`.
+    onClose: (name) => {
+      publishState(name, false, "lost");
+    },
   });
 
   /** Locally running tmux terminals, keyed by session ID (one client per tab). */
@@ -546,8 +554,17 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
   return { sessionId };
 }
 
-  function publishState(name: string, connected: boolean): void {
-    bb.realtime.publish(SSHF_CHANGED, { kind: "state", name, connected });
+  function publishState(
+    name: string,
+    connected: boolean,
+    reason?: "lost",
+  ): void {
+    bb.realtime.publish(SSHF_CHANGED, {
+      kind: "state",
+      name,
+      connected,
+      ...(reason === undefined ? {} : { reason }),
+    });
   }
 
   /** Convert any thrown error into an Error with a readable message. */

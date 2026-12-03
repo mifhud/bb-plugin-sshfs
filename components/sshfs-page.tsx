@@ -100,6 +100,10 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [rememberSeconds, setRememberSeconds] = useState(600);
   const [enableTmux, setEnableTmux] = useState(false);
   const autoReconnectAttempts = useRef(new Set<string>());
+  /** Mounts whose connection was lost and are being recovered automatically. */
+  const recoveringMounts = useRef(new Set<string>());
+  /** Last observed tmux pane health per `mount:session`, for drop detection. */
+  const tmuxHealth = useRef(new Map<string, TmuxSession["health"]>());
   const panel = experimental_useAppPanel();
   // tmux default session name derives from the mount's host (dots -> underscores).
   const defaultTmuxName = (name: string) => {
@@ -112,7 +116,29 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       setTmuxLoading((s) => ({ ...s, [name]: true }));
       try {
         const { sessions } = await rpc.call("tmux_list", { name });
-        setTmuxSessions((s) => ({ ...s, [name]: sessions ?? [] }));
+        const next = sessions ?? [];
+        // Detect a pane whose ssh died since the previous poll. The first
+        // observation only records the baseline (no toast for pre-existing
+        // drops); later connected -> disconnected transitions raise one.
+        for (const session of next) {
+          const key = `${name}:${session.name}`;
+          if (
+            tmuxHealth.current.get(key) === "connected" &&
+            session.health === "disconnected"
+          ) {
+            toast.info(
+              `SSH connection in tmux session "${session.name}" dropped — reconnect to restore it.`,
+            );
+          }
+        }
+        const prefix = `${name}:`;
+        for (const key of [...tmuxHealth.current.keys()]) {
+          if (key.startsWith(prefix)) tmuxHealth.current.delete(key);
+        }
+        for (const session of next) {
+          tmuxHealth.current.set(`${name}:${session.name}`, session.health);
+        }
+        setTmuxSessions((s) => ({ ...s, [name]: next }));
         setTmuxUnavailable((s) => (s[name] === true ? { ...s, [name]: false } : s));
       } catch (cause) {
         setTmuxSessions((s) => ({ ...s, [name]: [] }));
@@ -255,7 +281,27 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   }, [panelWidth, panelOpen]);
 
   // Any change (this page, the CLI, another window) refreshes the list and settings.
-  useRealtime(SSHF_CHANGED, () => {
+  useRealtime(SSHF_CHANGED, (payload) => {
+    const change = payload as
+      | { kind?: unknown; name?: unknown; connected?: unknown; reason?: unknown }
+      | null;
+    // An unexpected transport loss (Wi-Fi drop, keepalive timeout) arrives
+    // with reason "lost"; manual disconnects publish connected:false without
+    // it. Only the former means "reconnecting in the background".
+    if (
+      change?.kind === "state" &&
+      change.connected === false &&
+      change.reason === "lost" &&
+      typeof change.name === "string"
+    ) {
+      const willRecover = rememberSeconds > 0;
+      if (willRecover) recoveringMounts.current.add(change.name);
+      toast.info(
+        willRecover
+          ? `Connection to ${change.name} lost — reconnecting…`
+          : `Connection to ${change.name} lost`,
+      );
+    }
     void reload();
     void loadSettings();
   });
@@ -310,13 +356,47 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         .call("mounts_connect", { name: config.name })
         .then(() => {
           markMountConnected(config.name);
+          // A successful recovery frees the mount for a future drop to be
+          // recovered again; only report when this was a loss, not a silent
+          // page-load restore of an idle-closed connection.
+          autoReconnectAttempts.current.delete(config.name);
+          if (recoveringMounts.current.delete(config.name)) {
+            toast.success(`Reconnected ${config.name}`);
+          }
           void reload();
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Keep the `recovering` marker: a later `online` event retries and
+          // reports the eventual recovery. The failed attempt itself stays
+          // quiet so an offline page does not spam errors.
+        });
     }
   }, [configs, rememberSeconds, rpc, reload]);
 
+  // When the browser comes back online, retry mounts that dropped during the
+  // outage: their one auto-reconnect attempt may have fired while the network
+  // was still down. Clearing the guard and reloading reruns the effect above.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => {
+      autoReconnectAttempts.current.clear();
+      void reload();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [reload]);
+
   const selectedConfig = configs?.find((config) => config.name === selected) ?? null;
+  // A disconnected mount whose session is still remembered will be retried by
+  // the auto-reconnect effect above; say so instead of asking for a manual
+  // connect that the page is about to do anyway.
+  const selectedSession = selectedConfig === null ? undefined : getMountSession(selectedConfig.name);
+  const selectedWillReconnect =
+    selectedConfig !== null &&
+    !selectedConfig.connected &&
+    rememberSeconds > 0 &&
+    selectedSession?.lastConnectedAt != null &&
+    selectedSession.lastConnectedAt >= Date.now() - rememberSeconds * 1000;
   const connectedTabs = configs === null ? [] : configs.filter((config) => config.connected);
 
   // Load tmux sessions for the selected connected mount.
@@ -331,14 +411,19 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   // poll the local tmux server while a mount's session list is visible.
   useEffect(() => {
     if (!enableTmux || configs === null) return;
-    const open = configs.filter((c) => c.connected && tmuxExpanded[c.name]);
+    // Poll the selected mount even when its list is collapsed so a dropped
+    // tmux ssh still raises an informational toast; other mounts only poll
+    // while their list is visible.
+    const open = configs.filter(
+      (c) => c.connected && (c.name === selected || tmuxExpanded[c.name]),
+    );
     if (open.length === 0) return;
     for (const c of open) void loadTmuxSessions(c.name);
     const timer = window.setInterval(() => {
       for (const c of open) void loadTmuxSessions(c.name);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [enableTmux, configs, tmuxExpanded, loadTmuxSessions]);
+  }, [enableTmux, configs, selected, tmuxExpanded, loadTmuxSessions]);
 
   // Pointer-driven resize of the mounts panel (clamped, no layout thrash).
   const onResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -378,6 +463,9 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     try {
       await rpc.call("mounts_connect", { name });
       markMountConnected(name);
+      // A manual connect ends any automatic recovery; its own toast is enough.
+      autoReconnectAttempts.current.delete(name);
+      recoveringMounts.current.delete(name);
       select(name);
       toast.success(`Connected ${name}`);
       await reload();
@@ -393,6 +481,14 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     try {
       await rpc.call("mounts_disconnect", { name });
       markMountDisconnected(name);
+      autoReconnectAttempts.current.delete(name);
+      recoveringMounts.current.delete(name);
+      // Forget tmux health for this mount so a later session list starts from
+      // a fresh baseline instead of comparing against pre-disconnect panes.
+      const prefix = `${name}:`;
+      for (const key of [...tmuxHealth.current.keys()]) {
+        if (key.startsWith(prefix)) tmuxHealth.current.delete(key);
+      }
       toast.success(`Disconnected ${name}`);
       await reload();
     } catch (cause) {
@@ -905,13 +1001,21 @@ export function SshFsPage({ subPath }: { subPath: string }) {
           {selectedConfig === null || !selectedConfig.connected ? (
             <EmptyState
               icon="FolderOpen"
-              title={selectedConfig === null ? "No mount selected" : "Mount not connected"}
+              title={
+                selectedConfig === null
+                  ? "No mount selected"
+                  : selectedWillReconnect
+                    ? `Reconnecting to ${selectedConfig.name}…`
+                    : "Mount not connected"
+              }
               description={
                 selectedConfig === null
                   ? `Pick a mount on the left to browse its files${
                       subPath === "" ? "" : ` (subPath: ${subPath})`
                     }.`
-                  : `${selectedConfig.name} is not connected. Connect it from the mounts list to browse its files.`
+                  : selectedWillReconnect
+                    ? `${selectedConfig.name} lost its connection (network drop). Reconnecting automatically — if it does not return, connect it from the mounts list.`
+                    : `${selectedConfig.name} is not connected. Connect it from the mounts list to browse its files.`
               }
               className="h-full"
             />
