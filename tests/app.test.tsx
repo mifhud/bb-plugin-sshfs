@@ -158,6 +158,67 @@ describe("SSH FS page", () => {
     slot.lifecycle.unmount();
   });
 
+  it("lists connections under their group headers and collapses a group", async () => {
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({
+            configs: [
+              { ...PROD_VIEW, name: "ssh1", group: "SIT" },
+              { ...PROD_VIEW, name: "ssh2", group: "SIT" },
+              { ...PROD_VIEW, name: "ssh3", group: "DEV", host: "dev.example.com" },
+              // Saved before grouping existed: shown in the fallback group.
+              { ...PROD_VIEW, name: "ssh5", host: "legacy.example.com" },
+            ],
+          }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: neverCalled,
+          fs_list: neverCalled,
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_reconnect: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+
+    await slot.findByText("SIT");
+    await slot.findByText("DEV");
+    await slot.findByText("Default");
+    await slot.findByText("ssh1");
+    await slot.findByText("ssh3");
+    await slot.findByText("ssh5");
+
+    // Collapsing one group hides only that group's connections.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse group SIT" }));
+    await waitFor(() => {
+      expect(screen.queryByText("ssh1")).toBeNull();
+      expect(screen.queryByText("ssh2")).toBeNull();
+    });
+    expect(screen.getByText("ssh3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Expand group SIT" }));
+    await slot.findByText("ssh1");
+    slot.lifecycle.unmount();
+  });
+
   it("switches between connected servers with tabs", async () => {
     const listedMounts: string[] = [];
     const slot = renderSlot<{ subPath: string }, typeof rpcContract>(

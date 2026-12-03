@@ -1,4 +1,9 @@
 # Changelog
+- **Connection groups in the sidebar**: every SSH FS config now has a
+  user-chosen `group` (for example `SIT` or `DEV`), set in the add/edit dialog
+  or the `configs` setting. The mounts panel lists each group under a
+  collapsible header with its connection count; configs saved before grouping
+  existed appear under a **Default** group.
 - **Context menu: copy paths and priority ordering**: the browser's right-click
   menu can now **Copy Relative Path** (the root-relative path the browser
   navigates) and **Copy Path** (the absolute remote path, `<root>/<relative>`).

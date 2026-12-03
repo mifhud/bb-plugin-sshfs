@@ -116,4 +116,13 @@ describe("normalizeConfigs", () => {
     ]);
     expect(configs[0]).toMatchObject({ user: undefined, root: "/srv", keyPath: undefined });
   });
+
+  it("trims group names and drops blank ones", () => {
+    const configs = normalizeConfigs([
+      { name: "ssh1", host: "a", group: "  SIT  " },
+      { name: "ssh2", host: "b", group: "   " },
+    ]);
+    expect(configs[0]?.group).toBe("SIT");
+    expect(configs[1]?.group).toBeUndefined();
+  });
 });

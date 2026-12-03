@@ -22,6 +22,17 @@ export const mountNameSchema = z
   .max(100, "Name must be at most 100 characters")
   .refine((value) => !CONTROL_CHARS.test(value), "Name cannot contain control characters");
 
+/** Sidebar group label used for configs saved before grouping existed. */
+export const DEFAULT_GROUP = "Default";
+
+/** Group names are free-form labels chosen by the user (≤ 100 chars). */
+export const groupNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Group is required")
+  .max(100, "Group must be at most 100 characters")
+  .refine((value) => !CONTROL_CHARS.test(value), "Group cannot contain control characters");
+
 /** Secret-setting keys mirror config names (no trimming on stored keys). */
 const secretKeySchema = z
   .string()
@@ -34,6 +45,8 @@ const POSIX_PATH_PATTERN = /^[^\x00\n]*$/;
 export const configSchema = z
   .object({
     name: mountNameSchema,
+    /** Sidebar group this connection belongs to; missing = DEFAULT_GROUP. */
+    group: groupNameSchema.optional(),
     host: z
       .string()
       .min(1, "Host is required")

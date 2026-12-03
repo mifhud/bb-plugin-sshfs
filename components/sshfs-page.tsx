@@ -13,7 +13,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../server";
-import { type ConfigView, type SshFsConfig, type TmuxSession, SSHF_CHANGED } from "../contract";
+import { type ConfigView, type SshFsConfig, type TmuxSession, DEFAULT_GROUP, SSHF_CHANGED } from "../contract";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -66,6 +66,28 @@ function useConfigs() {
   return { configs, error, reload };
 }
 
+/**
+ * Group configs for the sidebar, keeping each group's connections in config
+ * order. Configs saved before grouping existed fall back to DEFAULT_GROUP.
+ */
+export function groupConfigs(
+  configs: ConfigView[],
+): Array<{ name: string; configs: ConfigView[] }> {
+  const groups = new Map<string, ConfigView[]>();
+  for (const config of configs) {
+    const name = config.group ?? DEFAULT_GROUP;
+    const bucket = groups.get(name);
+    if (bucket === undefined) groups.set(name, [config]);
+    else bucket.push(config);
+  }
+  return [...groups.entries()].map(([name, items]) => ({ name, configs: items }));
+}
+
+/** Unique group names in first-appearance order (dialog suggestions). */
+function groupNames(configs: ConfigView[] | null): string[] {
+  return groupConfigs(configs ?? []).map((group) => group.name);
+}
+
 export function SshFsPage({ subPath }: { subPath: string }) {
   const rpc = useRpc<typeof rpcContract>();
   const { configs, error, reload } = useConfigs();
@@ -93,6 +115,8 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ConfigView | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  /** Sidebar groups collapsed by the user (expanded by default). */
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [panelOpen, setPanelOpen] = useState(() => loadBoolean("panelOpen", true));
   const [panelWidth, setPanelWidth] = useState(() =>
     Math.min(512, Math.max(208, loadNumber("panelWidth", 288))),
@@ -456,6 +480,10 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const select = (name: string) => {
     setSelected(name);
     setLastSelectedMount(name);
+    // Reveal the connection's group if it was collapsed (e.g. selected from a
+    // browser tab or saved from the config dialog).
+    const group = configs?.find((config) => config.name === name)?.group ?? DEFAULT_GROUP;
+    setCollapsedGroups((state) => (state[group] === true ? { ...state, [group]: false } : state));
   };
 
   const connect = async (name: string) => {
@@ -516,6 +544,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     }
     toast.success(exists ? `Saved ${config.name}` : `Added ${config.name}`);
     setConfigDialog(null);
+    setCollapsedGroups((state) => ({ ...state, [config.group ?? DEFAULT_GROUP]: false }));
     select(config.name);
     await reload();
     if (result.configs.some((view) => view.name === config.name)) {
@@ -648,8 +677,39 @@ export function SshFsPage({ subPath }: { subPath: string }) {
               className="min-h-48 p-4"
             />
           ) : (
-            <ul className="space-y-1.5">
-              {configs.map((config) => {
+            <div className="space-y-3">
+              {groupConfigs(configs).map((group) => {
+                const collapsed = collapsedGroups[group.name] === true;
+                return (
+                  <section key={group.name} className="space-y-1.5">
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-1.5 rounded-sm px-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      aria-expanded={!collapsed}
+                      aria-label={
+                        collapsed ? `Expand group ${group.name}` : `Collapse group ${group.name}`
+                      }
+                      title={
+                        collapsed ? `Expand group ${group.name}` : `Collapse group ${group.name}`
+                      }
+                      onClick={() =>
+                        setCollapsedGroups((s) => ({ ...s, [group.name]: !collapsed }))
+                      }
+                    >
+                      <Icon
+                        name={collapsed ? "ChevronRight" : "ChevronDown"}
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        {group.name}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                        {group.configs.length}
+                      </span>
+                    </button>
+                    {collapsed ? null : (
+                      <ul className="space-y-1.5">
+                        {group.configs.map((config) => {
                 const active = selected === config.name;
                 const sessions = tmuxSessions[config.name] ?? [];
                 const busy = busyName === config.name;
@@ -918,8 +978,13 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                     </div>
                   </li>
                 );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                );
               })}
-            </ul>
+            </div>
           )}
         </div>
         <UploadStatusPanel />
@@ -1035,6 +1100,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       <ConfigDialog
         open={configDialog !== null}
         initial={configDialog !== null && configDialog.mode === "edit" ? configDialog.config : null}
+        groups={groupNames(configs)}
         onClose={() => setConfigDialog(null)}
         onSave={saveConfig}
       />

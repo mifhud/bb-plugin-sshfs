@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { ConfigView, SshFsConfig } from "../contract";
+import { DEFAULT_GROUP } from "../contract";
 import { errorMessage } from "./utils";
 
 export type PasswordAction = { kind: "set"; value: string } | { kind: "clear" };
@@ -27,17 +28,21 @@ export type PasswordAction = { kind: "set"; value: string } | { kind: "clear" };
 export function ConfigDialog({
   open,
   initial,
+  groups,
   onClose,
   onSave,
 }: {
   open: boolean;
   /** Null = adding a new config; a saved config = editing it. */
   initial: ConfigView | null;
+  /** Existing group names offered as suggestions. */
+  groups: string[];
   onClose: () => void;
   onSave: (config: SshFsConfig, passwordAction?: PasswordAction) => Promise<void>;
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [name, setName] = useState("");
+  const [group, setGroup] = useState(DEFAULT_GROUP);
   const [host, setHost] = useState("");
   const [user, setUser] = useState("");
   const [port, setPort] = useState("22");
@@ -53,6 +58,7 @@ export function ConfigDialog({
   useEffect(() => {
     if (!open) return;
     setName(initial?.name ?? "");
+    setGroup(initial?.group ?? groups[0] ?? DEFAULT_GROUP);
     setHost(initial?.host ?? "");
     setUser(initial?.user ?? "");
     setPort(initial?.port === undefined ? "22" : String(initial.port));
@@ -70,13 +76,18 @@ export function ConfigDialog({
   // form changes so a stale "Connection OK" is never shown for new input.
   useEffect(() => {
     setTestResult(null);
-  }, [name, host, user, port, root, keyPath, password, clearPassword]);
+  }, [name, group, host, user, port, root, keyPath, password, clearPassword]);
 
   const hasSavedPassword = initial?.hasPassword === true;
 
   const buildConfig = (): SshFsConfig | null => {
     if (name.trim() === "" || name.trim().length > 100) {
       setError("Name is required (max 100 characters)");
+      return null;
+    }
+    const trimmedGroup = group.trim();
+    if (trimmedGroup === "" || trimmedGroup.length > 100) {
+      setError("Group is required (max 100 characters)");
       return null;
     }
     if (host.trim() === "") {
@@ -94,6 +105,7 @@ export function ConfigDialog({
     }
     return {
       name: name.trim(),
+      group: trimmedGroup,
       host: host.trim(),
       ...(user.trim() === "" ? {} : { user: user.trim() }),
       ...(port.trim() === "" ? {} : { port: parsedPort }),
@@ -203,6 +215,25 @@ export function ConfigDialog({
                 placeholder="prod"
                 autoComplete="off"
               />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cfg-group">Group</Label>
+              <Input
+                id="cfg-group"
+                list="cfg-group-options"
+                value={group}
+                onChange={(event) => setGroup(event.target.value)}
+                placeholder="SIT or DEV"
+                autoComplete="off"
+              />
+              <datalist id="cfg-group-options">
+                {groups.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                Connections with the same group are listed together in the sidebar.
+              </p>
             </div>
           </div>
 

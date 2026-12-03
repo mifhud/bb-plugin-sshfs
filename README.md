@@ -16,14 +16,17 @@ bb plugin install .
 ## 1. Add a config
 
 ```sh
-bb plugin config sshfs set configs '[{"name":"prod","host":"10.0.0.5","user":"deploy","root":"/srv/app"}]'
+bb plugin config sshfs set configs '[{"name":"prod","group":"SIT","host":"10.0.0.5","user":"deploy","root":"/srv/app"}]'
 ```
 
 `host` is the host only — the SSH username lives in its own `user` field.
-Optional fields: `port`, `root` (default `/`; `~/path` expands to the remote
-home), and `keyPath`. Names are free-form labels (spaces and uppercase are
-fine). Manage configs from the **SSH FS** page (add/edit/delete + connect) or
-edit the `configs` setting directly in the plugin settings UI.
+Optional fields: `group` (the sidebar section the connection is listed under;
+defaults to `Default`), `port`, `root` (default `/`; `~/path` expands to the
+remote home), and `keyPath`. Names are free-form labels (spaces and uppercase
+are fine). Manage configs from the **SSH FS** page (add/edit/delete + connect)
+or edit the `configs` setting directly in the plugin settings UI. Connections
+with the same `group` are shown together under a collapsible group header in
+the sidebar.
 
 ## 2. Authenticate
 

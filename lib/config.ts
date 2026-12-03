@@ -77,6 +77,7 @@ export function parseSecrets(raw: string | undefined): ConfigSecrets {
 export function normalizeConfigs(configs: SshFsConfig[]): SshFsConfig[] {
   return configs.map((config) => ({
     ...config,
+    group: config.group?.trim() || undefined,
     user: config.user?.trim() || undefined,
     port: config.port,
     root: normalizeRoot(config.root),
