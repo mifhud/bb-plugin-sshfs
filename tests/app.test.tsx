@@ -1889,71 +1889,30 @@ describe("Remote file editor", () => {
     slot.lifecycle.unmount();
   });
 
-  it("front-truncates the toolbar path when it overflows", async () => {
-    // Functional ResizeObserver that captures callbacks keyed by observed element
-    const roCallbacks = new Map<Element, () => void>();
-    const OriginalRO = globalThis.ResizeObserver;
-    globalThis.ResizeObserver = class MockRO {
-      cb: () => void;
-      constructor(cb: ResizeObserverCallback) {
-        this.cb = cb as () => void;
-      }
-      observe(target: Element) {
-        roCallbacks.set(target, this.cb);
-      }
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
+  it("renders the copyable toolbar path", async () => {
+    const longMount = "devops@10.0.7.127";
+    const longPath = "home/devops/jns_65/filevalidator/test1.txt";
+    const fullPath = `${longMount}:${longPath}`;
 
-    try {
-      const longMount = "devops@10.0.7.127";
-      const longPath = "home/devops/jns_65/filevalidator/test1.txt";
-      const fullPath = `${longMount}:${longPath}`;
+    const slot = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
+      { component: RemoteFileEditor },
+      { subPath: "", params: { mount: longMount, path: longPath } },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: editorRpc({
+          path: longPath,
+          content: "hello world\n",
+        }),
+      },
+    );
 
-      const slot = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
-        { component: RemoteFileEditor },
-        { subPath: "", params: { mount: longMount, path: longPath } },
-        {
-          experimental_rpcContract: rpcContract,
-          rpc: editorRpc({
-            path: longPath,
-            content: "hello world\n",
-          }),
-        },
-      );
+    await slot.findByText(fullPath);
+    // Like the CodeMirror file opener, the path is a copy button and the
+    // browser front-truncates it (`.../filevalidator/test1.txt`).
+    const copy = screen.getByRole("button", { name: "Copy file path" });
+    expect(copy.textContent).toBe(fullPath);
+    expect(copy.getAttribute("title")).toBe("Copy file path");
 
-      // Initial render: full path shown (jsdom dims are 0, frontTruncate returns as-is)
-      await slot.findByText(fullPath);
-
-      // Locate the path span (title={fullPath}) and its hidden measurement sibling
-      const pathSpan = screen.getByTitle(fullPath) as HTMLElement;
-      const measureSpan = pathSpan.nextElementSibling as HTMLElement;
-
-      // Simulate overflow: 80 px toolbar, measure span reports width per character
-      Object.defineProperty(pathSpan, "clientWidth", { value: 80, configurable: true });
-      Object.defineProperty(measureSpan, "scrollWidth", {
-        configurable: true,
-        get() {
-          return (measureSpan.textContent || "").length * 8;
-        },
-      });
-
-      // Trigger the path-truncation ResizeObserver callback
-      const cb = roCallbacks.get(pathSpan);
-      expect(cb).toBeDefined();
-      cb!();
-
-      // Toolbar text is now front-truncated: `…` prefix, filename end kept
-      await waitFor(() => {
-        expect(pathSpan.textContent).not.toBe(fullPath);
-      });
-      expect(pathSpan.textContent).toMatch(/^…/);
-      expect(pathSpan.textContent).toContain("test1.txt");
-      expect(pathSpan.textContent).not.toMatch(/^devops/);
-
-      slot.lifecycle.unmount();
-    } finally {
-      globalThis.ResizeObserver = OriginalRO;
-    }
+    slot.lifecycle.unmount();
   });
 });

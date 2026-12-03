@@ -136,7 +136,8 @@ export default definePluginApp((app) => {
     availability: "action",
     id: "editor",
     title: "Remote file",
-    icon: "EditFile",
+    // Matches the file tab BB renders for a CodeMirror file opener.
+    icon: "Code",
     component: RemoteFileEditor,
   });
 

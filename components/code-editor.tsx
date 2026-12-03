@@ -34,7 +34,6 @@ interface EditorColors {
   input: string;
   inputForeground: string;
   searchMatch: string;
-  searchMatchSelected: string;
 }
 
 const FALLBACK_DARK: EditorColors = {
@@ -51,7 +50,6 @@ const FALLBACK_DARK: EditorColors = {
   input: "#3c3c3c",
   inputForeground: "#cccccc",
   searchMatch: "#00ffff8a",
-  searchMatchSelected: "#ff00ff8a",
 };
 
 const FALLBACK_LIGHT: EditorColors = {
@@ -68,7 +66,6 @@ const FALLBACK_LIGHT: EditorColors = {
   input: "#ffffff",
   inputForeground: "#1f2328",
   searchMatch: "#ffff0054",
-  searchMatchSelected: "#ff6a0054",
 };
 
 /** TextMate scopes themes commonly target, mapped to Lezer highlight tags. */
@@ -241,11 +238,11 @@ function editorTheme(theme: PluginCodeThemeData | null, mode: "light" | "dark"):
   const border = color("editorWidget.border", fallback.border);
   const input = color("input.background", fallback.input);
   const inputForeground = color("input.foreground", fallback.inputForeground);
-  const searchMatch = color("editor.findMatchHighlightBackground", fallback.searchMatch);
-  const searchMatchSelected = color(
-    "editor.findMatchBackground",
-    fallback.searchMatchSelected,
+  const searchMatch = color(
+    "editor.selectionHighlightBackground",
+    fallback.searchMatch,
   );
+  const searchMatchBorder = color("editor.selectionHighlightBorder", border);
 
   const themeExtension = EditorView.theme(
     {
@@ -283,48 +280,37 @@ function editorTheme(theme: PluginCodeThemeData | null, mode: "light" | "dark"):
       ".cm-cursor, .cm-dropCursor": { borderLeftColor: cursor },
       "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
         { backgroundColor: selection },
-      ".cm-selectionMatch": { backgroundColor: searchMatch },
+      ".cm-selectionMatch": {
+        backgroundColor: searchMatch,
+        outline: `1px solid ${searchMatchBorder}`,
+      },
       ".cm-searchMatch": {
         backgroundColor: searchMatch,
-        outline: `1px solid ${searchMatchSelected}`,
+        outline: `1px solid ${searchMatchBorder}`,
       },
       ".cm-searchMatch.cm-searchMatch-selected": {
-        backgroundColor: searchMatchSelected,
+        backgroundColor: selection,
       },
       ".cm-panels": { backgroundColor: panel, color: panelForeground },
       ".cm-panels.cm-panels-top": { borderBottom: `1px solid ${border}` },
-      ".cm-panel.cm-search": {
-        padding: "6px 10px",
-        backgroundColor: panel,
-        color: panelForeground,
-        fontFamily: "inherit",
-        fontSize: "12px",
-      },
+      ".cm-panels.cm-panels-bottom": { borderTop: `1px solid ${border}` },
       ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label":
-        { fontFamily: "inherit" },
-      ".cm-panel.cm-search label": { fontSize: "11px" },
-      ".cm-textfield": {
-        height: "26px",
-        padding: "0 6px",
-        border: `1px solid ${border}`,
-        borderRadius: "4px",
+        { color: panelForeground, fontSize: "12px" },
+      ".cm-panel.cm-search input": {
         backgroundColor: input,
-        color: inputForeground,
-        outline: "none",
-      },
-      ".cm-textfield:focus": {
-        borderColor: "var(--ring, #3b82f6)",
-      },
-      ".cm-button": {
-        height: "26px",
-        padding: "0 8px",
         border: `1px solid ${border}`,
         borderRadius: "4px",
-        backgroundImage: "none",
-        backgroundColor: "transparent",
-        color: panelForeground,
+        padding: "1px 4px",
+        color: inputForeground,
       },
-      ".cm-button:hover": {
+      ".cm-panel.cm-search button": {
+        backgroundColor: "transparent",
+        border: `1px solid ${border}`,
+        borderRadius: "4px",
+        padding: "0 6px",
+        cursor: "pointer",
+      },
+      ".cm-panel.cm-search button:hover": {
         backgroundColor: activeLine,
       },
     },

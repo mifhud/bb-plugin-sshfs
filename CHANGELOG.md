@@ -1,4 +1,10 @@
 # Changelog
+- **File tab and search panel match the CodeMirror plugin**: the remote-file tab
+  now uses the code icon, and its header is the same toolbar as the CodeMirror
+  file opener — a file-type glyph, a click-to-copy path that front-truncates with
+  the browser's own ellipsis, a reload button, the unsaved/saving/error dot, and
+  a plain save button. The built-in find/replace panel now uses the same input,
+  button, border, and match-highlight styling as the CodeMirror plugin.
 - **CodeMirror editor**: the remote file editor now uses CodeMirror 6 instead of
   a plain textarea. Syntax highlighting covers every language in
   `@codemirror/language-data` (resolved from the remote filename), with line
