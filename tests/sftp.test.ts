@@ -16,7 +16,7 @@ interface MemFile {
 class MemorySftp {
   files = new Map<string, MemFile>(); // absolute path -> entry
   private nextHandle = 1;
-  private handles = new Map<number, string>();
+  private handles = new Map<number, { path: string; append: boolean }>();
 
   seed(path: string, data: string, mode = 0o100644): void {
     this.files.set(path, { data: Buffer.from(data, "utf8"), mode, mtime: 1_700_000_000 });
@@ -94,10 +94,13 @@ class MemorySftp {
     // reject it (or open read-only). String flags are the correct API.
     const WRITE = 2;
     const TRUNC = 16;
+    const flagString = typeof flags === "string" ? flags : null;
     const writable =
-      (typeof flags === "string" && (flags === "w" || flags === "r+")) ||
+      flagString === "w" ||
+      flagString === "a" ||
+      flagString === "r+" ||
       (typeof flags === "number" && (flags & (WRITE | TRUNC)) !== 0);
-    if (typeof flags === "string" && flags !== "r" && !writable) {
+    if (flagString !== null && flagString !== "r" && !writable) {
       callback(new Error(`unsupported flags: ${flags}`));
       return;
     }
@@ -108,27 +111,37 @@ class MemorySftp {
     // An existing file keeps its mode; a brand-new file takes the requested mode.
     if (!this.files.has(path)) {
       this.files.set(path, { data: Buffer.alloc(0), mode: 0o100000 | (mode & 0o777), mtime: 0 });
+    } else if (flagString === "w") {
+      const existing = this.files.get(path)!;
+      existing.data = Buffer.alloc(0);
     }
     const id = this.nextHandle++;
-    this.handles.set(id, path);
+    this.handles.set(id, { path, append: flagString === "a" });
     callback(null, Buffer.from(String(id)));
   }
 
   write(
     handle: Buffer,
     data: Buffer,
-    _offset: number,
+    off: number,
     length: number,
-    _position: number,
+    position: number,
     cb: (err: Error | null) => void,
   ): void {
-    const path = this.handles.get(Number(handle.toString()));
-    const file = path === undefined ? undefined : this.files.get(path);
-    if (file === undefined) {
+    const entry = this.handles.get(Number(handle.toString()));
+    const file = entry === undefined ? undefined : this.files.get(entry.path);
+    if (file === undefined || entry === undefined) {
       cb(new Error("EINVAL"));
       return;
     }
-    file.data = Buffer.from(data.subarray(0, length));
+    const chunk = Buffer.from(data.subarray(off, off + length));
+    const at = entry.append ? file.data.length : position;
+    if (at + chunk.length > file.data.length) {
+      const grown = Buffer.alloc(at + chunk.length);
+      file.data.copy(grown);
+      file.data = grown;
+    }
+    chunk.copy(file.data, at);
     file.mtime = 1_700_000_001;
     cb(null);
   }
@@ -180,6 +193,7 @@ function fakeSession(calls: string[]): SftpSession {
     },
     readFile: async () => ({ buffer: Buffer.from("x"), size: 1, mtimeMs: 1, mode: 0o100644 }),
     writeFile: async () => ({ size: 1, mtimeMs: 1 }),
+    writeChunk: async () => ({ size: 1, mtimeMs: 1 }),
     stat: async () => ({ kind: "file", size: 1, mtimeMs: 1 }),
     createReadStream: () => Readable.from([Buffer.from("x")]),
     openReadStream: async () => Readable.from([Buffer.from("x")]),
@@ -355,6 +369,22 @@ describe("realSession", () => {
     const session = realSession(sftp as never, { exec: () => undefined } as never);
     await session.writeFile("/fresh.txt", Buffer.from("hi"));
     expect(sftp.files.get("/fresh.txt")?.mode).toBe(0o100644);
+  });
+
+  it("writes upload chunks at their offsets, truncating only the first", async () => {
+    const sftp = new MemorySftp();
+    sftp.seed("/doc.txt", "stale content", 0o100640);
+    const session = realSession(sftp as never, { exec: () => undefined } as never);
+
+    await session.writeChunk("/doc.txt", Buffer.from("hello "), 0, true);
+    await session.writeChunk("/doc.txt", Buffer.from("world"), 6, false);
+    expect(sftp.files.get("/doc.txt")?.data.toString()).toBe("hello world");
+    expect(sftp.files.get("/doc.txt")?.mode).toBe(0o100640);
+
+    // An empty first chunk creates an empty file.
+    await session.writeChunk("/empty.txt", Buffer.alloc(0), 0, true);
+    expect(sftp.files.get("/empty.txt")?.data.length).toBe(0);
+    expect(sftp.files.get("/empty.txt")?.mode).toBe(0o100644);
   });
 
   it("deletes recursively and renames", async () => {

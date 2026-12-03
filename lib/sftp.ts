@@ -98,6 +98,17 @@ export interface SftpSession {
     maxBytes: number,
   ): Promise<{ buffer: Buffer; size: number; mtimeMs: number | null; mode: number | null }>;
   writeFile(absPath: string, content: Buffer): Promise<{ size: number; mtimeMs: number | null }>;
+  /**
+   * Write one upload chunk at `position`. The first chunk truncates the file
+   * (creating it); later chunks open it for update and land at their offset,
+   * so a chunked upload never buffers the whole file in memory.
+   */
+  writeChunk(
+    absPath: string,
+    content: Buffer,
+    position: number,
+    truncate: boolean,
+  ): Promise<{ size: number; mtimeMs: number | null }>;
   /** Entry metadata for one path (used to choose file vs. folder downloads). */
   stat(absPath: string): Promise<{ kind: FsEntry["kind"]; size: number; mtimeMs: number | null }>;
   /** Stream a file's bytes without buffering it in memory. */
@@ -133,6 +144,53 @@ export function realSession(sftp: SFTPWrapper, client: Client): SftpSession {
   async function statKind(absPath: string): Promise<FsEntry["kind"]> {
     const stats = await lstatP(absPath);
     return kindFromMode(stats.mode);
+  }
+
+  async function writeAt(
+    absPath: string,
+    content: Buffer,
+    position: number,
+    truncate: boolean,
+  ): Promise<{ size: number; mtimeMs: number | null }> {
+    let existing: Stats | null = null;
+    try {
+      existing = await lstatP(absPath);
+    } catch {
+      existing = null;
+    }
+    const mode = existing ? existing.mode & 0o777 : 0o644;
+    let handle: Buffer;
+    try {
+      // Flags must be the string "w"/"r+", not the numeric mode: ssh2 treats
+      // a number as raw SSH_FXF bits, so mode 0644 (420) reaches real servers
+      // as READ|WRITE|CREAT|TRUNC all unset — opens fail with "not found" or
+      // leave files truncated/empty. Attr mode keeps the original permissions
+      // on overwrite.
+      handle = await call<Buffer>((callback) =>
+        sftp.open(absPath, truncate ? "w" : "r+", { mode }, callback),
+      );
+    } catch (error) {
+      throw friendlySftpError(`write ${absPath}`, error);
+    }
+    try {
+      await call<void>((callback) =>
+        sftp.write(handle, content, 0, content.length, position, callback),
+      );
+    } catch (error) {
+      throw friendlySftpError(`write ${absPath}`, error);
+    } finally {
+      void call<void>((callback) => sftp.close(handle, callback)).catch(() => undefined);
+    }
+    let after: Stats | null = null;
+    try {
+      after = await lstatP(absPath);
+    } catch {
+      after = null;
+    }
+    return {
+      size: after?.size ?? position + content.length,
+      mtimeMs: after?.mtime ? after.mtime * 1000 : null,
+    };
   }
 
   return {
@@ -214,45 +272,11 @@ export function realSession(sftp: SFTPWrapper, client: Client): SftpSession {
     },
 
     async writeFile(absPath, content) {
-      let existing: Stats | null = null;
-      try {
-        existing = await lstatP(absPath);
-      } catch {
-        existing = null;
-      }
-      const mode = existing ? existing.mode & 0o777 : 0o644;
-      let handle: Buffer;
-      try {
-        // Flags must be the string "w", not the numeric mode: ssh2 treats a
-        // number as raw SSH_FXF bits, so mode 0644 (420) reaches real servers
-        // as READ|WRITE|CREAT|TRUNC all unset — opens fail with "not found"
-        // or leave files truncated/empty. Attr mode keeps the original
-        // permissions on overwrite.
-        handle = await call<Buffer>((callback) =>
-          sftp.open(absPath, "w", { mode }, callback),
-        );
-      } catch (error) {
-        throw friendlySftpError(`write ${absPath}`, error);
-      }
-      try {
-        await call<void>((callback) =>
-          sftp.write(handle, content, 0, content.length, 0, callback),
-        );
-      } catch (error) {
-        throw friendlySftpError(`write ${absPath}`, error);
-      } finally {
-        void call<void>((callback) => sftp.close(handle, callback)).catch(() => undefined);
-      }
-      let after: Stats | null = null;
-      try {
-        after = await lstatP(absPath);
-      } catch {
-        after = null;
-      }
-      return {
-        size: content.length,
-        mtimeMs: after?.mtime ? after.mtime * 1000 : null,
-      };
+      return writeAt(absPath, content, 0, true);
+    },
+
+    async writeChunk(absPath, content, position, truncate) {
+      return writeAt(absPath, content, position, truncate);
     },
 
     async stat(absPath) {

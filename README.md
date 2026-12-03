@@ -115,6 +115,15 @@ bb sshfs import -               # read the JSON from stdin
   skipped, so one bad file cannot abort the archive. Nothing is buffered in
   memory, so large files and folders work; the SSH connection stays open
   until the transfer ends.
+- **Upload file** sits next to the create tools in the right-click menu and
+  accepts several files at once. Picks go into the right-clicked folder (a file
+  row targets its parent; empty space targets the current folder). Files stream
+  to the plugin's HTTP route in 512 KiB chunks, so large uploads are not
+  buffered in memory. The left sidebar's collapsible **Upload Status** section
+  shows each upload's progress, byte count, and status, with a per-file cancel
+  button, cancel all, and a trash icon that clears finished entries (after
+  confirmation); the browser
+  refreshes when the queue drains. Existing same-named files are replaced.
 - The CLI covers the same surface headlessly:
 
 ```sh
@@ -137,7 +146,8 @@ bb sshfs disconnect prod
 - All paths are relative to the mount root; traversal outside it is refused
   before any connection is attempted.
 - Reads are capped at 4 MiB and text-only (binary detection via NUL bytes /
-  invalid UTF-8); writes at 2 MiB of text.
+  invalid UTF-8); text writes at 2 MiB. Browser uploads are chunked instead and
+  are not subject to those caps (each chunk is capped at 512 KiB).
 - Connections idle-close after `idleTimeoutSeconds` (default 60 s; 0 keeps
   them open) and reconnect on the next operation.
 - The page remembers each mount's session: the last directory browsed is

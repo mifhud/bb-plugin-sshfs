@@ -37,7 +37,15 @@ import {
   setLastSelectedMount,
   setMountCwd,
 } from "./session-store";
-import { errorMessage } from "./utils";
+import { errorMessage, formatBytes } from "./utils";
+import {
+  cancelAllUploads,
+  cancelUpload,
+  clearFinishedUploads,
+  isActive,
+  useUploads,
+  type UploadView,
+} from "./upload-store";
 
 function useConfigs() {
   const rpc = useRpc<typeof rpcContract>();
@@ -750,6 +758,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             </ul>
           )}
         </div>
+        <UploadStatusPanel />
         <details className="group border-t border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
             <span className="font-medium text-foreground/80">Secrets &amp; CLI</span>
@@ -894,6 +903,201 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         onClose={() => setTmuxDelete(null)}
       />
     </div>
+  );
+}
+
+/** Left-sidebar upload progress: one row per file, with cancel + clear. */
+function UploadStatusPanel() {
+  const uploads = useUploads();
+  const [open, setOpen] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const activeCount = uploads.filter((job) => isActive(job.status)).length;
+  const finishedCount = uploads.length - activeCount;
+
+  // Surface the panel automatically while something is uploading.
+  useEffect(() => {
+    if (activeCount > 0) setOpen(true);
+  }, [activeCount]);
+
+  return (
+    <>
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="group border-t border-border/70 px-3 py-2 text-[11px] text-muted-foreground"
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <span className="font-medium text-foreground/80">Upload Status</span>
+        {activeCount > 0 ? (
+          <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
+            {activeCount}
+          </span>
+        ) : null}
+        {finishedCount > 0 ? (
+          <button
+            type="button"
+            aria-label="Clear finished transfers"
+            title="Clear finished transfers"
+            className="ml-auto flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={(event) => {
+              // Keep the click from toggling the section.
+              event.preventDefault();
+              event.stopPropagation();
+              setConfirmClear(true);
+            }}
+          >
+            <Icon name="Trash2" className="size-3" />
+          </button>
+        ) : null}
+        <Icon
+          name="ChevronDown"
+          className={cn(
+            "size-3 shrink-0 transition-transform group-open:rotate-180",
+            finishedCount === 0 && "ml-auto",
+          )}
+        />
+      </summary>
+      <div className="mt-2 space-y-2">
+        {uploads.length === 0 ? (
+          <p className="leading-relaxed">
+            No uploads yet. Right-click a folder in the browser and choose
+            <span className="font-medium text-foreground/80"> Upload file</span>.
+          </p>
+        ) : (
+          <>
+            <ul className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+              {uploads.map((job) => (
+                <UploadStatusRow key={job.id} job={job} />
+              ))}
+            </ul>
+            <div className="flex items-center justify-between gap-1">
+              <span className="leading-relaxed">
+                {finishedCount > 0
+                  ? "Use the trash icon above to clear finished entries."
+                  : null}
+              </span>
+              {activeCount > 0 ? (
+                <button
+                  type="button"
+                  className="rounded-sm text-[10px] text-muted-foreground underline-offset-2 hover:text-destructive hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  onClick={cancelAllUploads}
+                >
+                  Cancel all
+                </button>
+              ) : null}
+            </div>
+          </>
+        )}
+      </div>
+    </details>
+    <ConfirmDialog
+      open={confirmClear}
+      title="Clear finished uploads?"
+      description="Removes the finished entries (done, failed, canceled) from this list only. The files stay on the server; uploads still running are kept."
+      confirmLabel="Clear"
+      confirmVariant="default"
+      onConfirm={() => {
+        clearFinishedUploads();
+        setConfirmClear(false);
+      }}
+      onClose={() => setConfirmClear(false)}
+    />
+    </>
+  );
+}
+
+function UploadStatusRow({ job }: { job: UploadView }) {
+  const percent =
+    job.size === 0
+      ? job.status === "done"
+        ? 100
+        : 0
+      : Math.min(100, Math.round((job.uploaded / job.size) * 100));
+  const running = isActive(job.status);
+  const tone =
+    job.status === "done"
+      ? "text-emerald-600 dark:text-emerald-400"
+      : job.status === "error"
+        ? "text-destructive"
+        : running
+          ? "text-primary"
+          : "text-muted-foreground";
+  const icon =
+    job.status === "done"
+      ? "Check"
+      : job.status === "error"
+        ? "AlertCircle"
+        : job.status === "canceled"
+          ? "X"
+          : "Spinner";
+
+  return (
+    <li className="rounded-md border border-border/60 bg-card/60 px-2 py-1.5">
+      <div className="flex items-center gap-1.5">
+        <Icon
+          name={icon}
+          className={cn("size-3 shrink-0", tone, job.status === "uploading" && "animate-spin")}
+        />
+        <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={job.path}>
+          {job.name}
+        </span>
+        {running ? (
+          <button
+            type="button"
+            aria-label={`Cancel upload of ${job.name}`}
+            title="Cancel upload"
+            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={() => cancelUpload(job.id)}
+          >
+            <Icon name="X" className="size-3" />
+          </button>
+        ) : null}
+      </div>
+      <div
+        className="mt-1 h-1 overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={`Upload progress for ${job.name}`}
+      >
+        <div
+          className={cn(
+            "h-full rounded-full transition-[width] duration-150",
+            job.status === "error"
+              ? "bg-destructive"
+              : job.status === "done"
+                ? "bg-emerald-500"
+                : "bg-primary",
+          )}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p className="mt-1 flex items-center gap-1 text-[10px] tabular-nums">
+        <span className={tone}>
+          {job.status === "done"
+            ? "Done"
+            : job.status === "error"
+              ? "Failed"
+              : job.status === "canceled"
+                ? "Canceled"
+                : job.status === "uploading"
+                  ? `${percent}%`
+                  : "Queued"}
+        </span>
+        <span className="text-muted-foreground/60">·</span>
+        <span>
+          {formatBytes(job.uploaded)} / {formatBytes(job.size)}
+        </span>
+        <span className="text-muted-foreground/60">·</span>
+        <span className="truncate font-mono" title={job.target === "" ? "/" : job.target}>
+          {job.target === "" ? "/" : job.target}
+        </span>
+      </p>
+      {job.error === null ? null : (
+        <p className="mt-0.5 text-[10px] leading-snug text-destructive">{job.error}</p>
+      )}
+    </li>
   );
 }
 

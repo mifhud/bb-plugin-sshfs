@@ -1,4 +1,14 @@
 # Changelog
+- **Upload files from the browser, with an Upload Status panel**: the right-click
+  menu's **Upload file** now accepts several files at once. Files land in the
+  right-clicked folder (a file row targets its parent, empty space targets the
+  current folder) and stream in 512 KiB chunks over a plugin HTTP route, so
+  large files are never buffered in memory. The left sidebar's collapsible
+  **Upload Status** section lists every upload with a progress bar, byte count,
+  and status, with a per-file cancel button, cancel all, and a trash icon that
+  clears finished entries (after confirmation);
+  the browser refreshes when the queue drains. Existing same-named files are
+  replaced. (The previous folder-upload option was removed.)
 - **Create files inside nested folders**: the **New file** duplicate check now
   looks at the folder being created in instead of the current directory. A
   same-named file in the parent no longer blocks creating `test.txt` inside an

@@ -140,6 +140,16 @@ export const SSHF_TERMINAL_DATA = "sshfs-terminal";
  */
 export const DOWNLOAD_ROUTE = "/download";
 
+/**
+ * Plugin HTTP route (POST) that writes one upload chunk. The frontend splits a
+ * file into chunks and posts them in order (offset 0 first); unrelated
+ * requests never share a file, so each one carries its own offset.
+ */
+export const UPLOAD_ROUTE = "/upload";
+
+/** Raw bytes per upload request (before base64 encoding in the JSON body). */
+export const UPLOAD_CHUNK_BYTES = 512 * 1024;
+
 // -- tmux sessions -----------------------------------------------------------
 
 /** tmux session names may not contain `.` or `:` (tmux target syntax) nor control characters. */

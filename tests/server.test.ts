@@ -389,3 +389,38 @@ describe("download route", () => {
     expect(await unknown.json()).toEqual({ error: 'No SSH FS config named "ghost".' });
   });
 });
+
+describe("upload route", () => {
+  it("rejects a missing mount/path and an unknown mount", async () => {
+    const { harness } = await setup();
+
+    const missing = await harness.behavior.fetchHttp("POST", "/upload");
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: "Upload requires a valid mount and path" });
+
+    const unknown = await harness.behavior.fetchHttp(
+      "POST",
+      "/upload?mount=ghost&path=a.txt",
+      {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: "" }),
+      },
+    );
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: 'No SSH FS config named "ghost".' });
+  });
+
+  it("rejects a non-numeric offset before connecting", async () => {
+    const { harness } = await setup();
+    const bad = await harness.behavior.fetchHttp(
+      "POST",
+      "/upload?mount=ghost&path=a.txt&offset=nope",
+      {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: "" }),
+      },
+    );
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "Upload requires a valid mount and path" });
+  });
+});

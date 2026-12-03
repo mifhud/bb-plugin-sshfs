@@ -16,7 +16,9 @@ browse, open, edit, and save files on a remote server as if they were local.
 - **SSH FS page** (sidebar → SSH FS): mount list with live connection state,
   and a breadcrumb file browser over SFTP — dirs navigate, files open in an
   editor tab, with new file / new folder / rename / delete, a confirmation
-  dialog, and streamed file + folder (ZIP) downloads from the context menu. A
+  dialog, streamed file + folder (ZIP) downloads, and multi-file uploads from
+  the context menu whose progress lives in a collapsible **Upload Status**
+  section (per-file cancel). A
   **address bar** combines breadcrumbs and a path input: click it to type a
   directory (root-relative or full remote path; the mount root is stripped,
   and `..`/`\` are refused before any RPC), Enter/Go jumps there.

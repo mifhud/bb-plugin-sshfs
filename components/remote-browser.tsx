@@ -1,7 +1,9 @@
 // Remote directory browser: breadcrumb navigation, dir listing, row
 // actions (open, rename, delete), a name filter, and a right-click context
-// menu with the create tools (new file / new folder) and downloads.
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+// menu with the create tools (new file / new folder), uploads, and downloads.
+// Uploads hand off to the shared upload store; their progress lives in the
+// left sidebar's "Upload Status" section.
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   experimental_saveFile,
   experimental_useAppPanel,
@@ -27,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { clearDirtyDraft, getDirtyDraft } from "./draft-store";
 import { EmptyState, LoadingState } from "./empty-state";
+import { enqueueUploads, getUploads, isActive, subscribeUploads } from "./upload-store";
 import { errorMessage, formatBytes, formatMtime, formatTerminalTarget, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
 
 function EntryIcon({ kind, className }: { kind: FsEntry["kind"]; className?: string }) {
@@ -190,6 +193,9 @@ export function RemoteBrowser({
   const [confirmDelete, setConfirmDelete] = useState<{ entry: FsEntry; path: string } | null>(null);
   /** Download target: a row, or the current folder when `entry` is null. */
   const [confirmDownload, setConfirmDownload] = useState<{ entry: FsEntry | null; path: string } | null>(null);
+  /** Directory the pending file picker will upload into. */
+  const uploadTarget = useRef("");
+  const uploadFileInput = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingOpen, setPendingOpen] = useState<{
     mount: string;
@@ -502,6 +508,42 @@ export function RemoteBrowser({
     target === null || target.entry === null || target.entry.kind === "dir"
       ? "Download folder"
       : "Download file";
+
+  // Refresh the listing once this mount has no more queued/running uploads:
+  // a finished (or canceled) upload may have added, replaced, or partly
+  // written files in the directory being browsed.
+  useEffect(() => {
+    let wasActive = getUploads().some(
+      (job) => job.mount === mount && isActive(job.status),
+    );
+    return subscribeUploads(() => {
+      const active = getUploads().some(
+        (job) => job.mount === mount && isActive(job.status),
+      );
+      if (wasActive && !active) invalidate();
+      wasActive = active;
+    });
+  }, [mount, invalidate]);
+
+  /** Open the host file picker; the chosen files upload into `createParent`. */
+  const chooseUpload = () => {
+    uploadTarget.current = createParent;
+    const input = uploadFileInput.current;
+    if (input === null) return;
+    input.value = "";
+    input.click();
+  };
+
+  // Read the picked FileList BEFORE clearing the input: resetting `value`
+  // empties the live FileList, so copying first is what lets a re-selection
+  // (same pick) and a genuine selection both work.
+  const handleUploadSelection = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (files.length === 0) return;
+    enqueueUploads({ pluginId, mount, target: uploadTarget.current, files });
+  };
 
   if (!config.connected) {
     return null; // the page renders the pick-a-mount hint instead
@@ -898,6 +940,9 @@ export function RemoteBrowser({
           <ContextMenuItem onSelect={() => setDialog({ kind: "folder" })}>
             New folder
           </ContextMenuItem>
+          <ContextMenuItem onSelect={() => chooseUpload()}>
+            Upload file
+          </ContextMenuItem>
           <ContextMenuItem onSelect={() => openTerminal(createParent, createParentLabel)}>
             Open terminal
           </ContextMenuItem>
@@ -928,6 +973,14 @@ export function RemoteBrowser({
       </ContextMenu>
 
       {/* Dialogs */}
+      <input
+        ref={uploadFileInput}
+        type="file"
+        multiple
+        hidden
+        aria-label="Choose files to upload"
+        onChange={handleUploadSelection}
+      />
       <NameDialog
         open={dialog !== null && dialog.kind === "file"}
         title="New file"

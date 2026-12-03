@@ -12,6 +12,7 @@ import type { FsEntry, SshFsConfig } from "../contract";
 import { RemoteFileEditor } from "../components/file-editor";
 import { getDirtyDraft, resetDraftStore, setDirtyDraft } from "../components/draft-store";
 import { resetSessionStore } from "../components/session-store";
+import { resetUploadStore } from "../components/upload-store";
 
 // The host download path (export) is mocked: the page reports success and
 // tests read the blob to verify the exported JSON.
@@ -69,10 +70,12 @@ if (typeof HTMLElement !== "undefined" && !HTMLElement.prototype.scrollIntoView)
 beforeEach(() => {
   resetSessionStore();
   resetDraftStore();
+  resetUploadStore();
   window.localStorage.clear();
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 // Handlers the tested surface never calls; renderSlot's rpc map is complete,
@@ -1217,6 +1220,169 @@ describe("SSH FS browser", () => {
       fileName: "docs.zip",
       url: expect.stringContaining("mount=prod&path=docs"),
     });
+    slot.lifecycle.unmount();
+  });
+
+  it("uploads multiple files and shows them in the Upload Status section", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const listCalls: string[] = [];
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: ({ path }: { path: string }) => {
+        listCalls.push(path);
+        return {
+          path,
+          entries: [{ name: "docs", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 }] as FsEntry[],
+          truncated: false,
+        };
+      },
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const fakeFile = (name: string, content: string) =>
+      ({
+        name,
+        size: content.length,
+        slice: (start: number, end: number) => ({
+          arrayBuffer: async () =>
+            new TextEncoder().encode(content.slice(start, end)).buffer,
+        }),
+      }) as unknown as File;
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs, pluginId: "sshfs" },
+    );
+    await slot.findByText("docs");
+
+    // Pick two files while right-clicking the docs folder: both upload into it.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Upload file" }));
+    const fileInput = slot.container.querySelector<HTMLInputElement>(
+      'input[aria-label="Choose files to upload"]',
+    );
+    expect(fileInput).not.toBeNull();
+    fireEvent.change(fileInput!, {
+      target: { files: [fakeFile("a.txt", "hello"), fakeFile("b.txt", "world!")] },
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const urls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("path=docs%2Fa.txt"))).toBe(true);
+    expect(urls.some((url) => url.includes("path=docs%2Fb.txt"))).toBe(true);
+
+    // The left sidebar lists both uploads and settles to Done.
+    expect(await screen.findByText("Upload Status")).toBeTruthy();
+    expect(await screen.findByText("a.txt")).toBeTruthy();
+    expect(await screen.findByText("b.txt")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText("Done").length).toBe(2));
+
+    // The listing refreshes after the uploads finish.
+    await waitFor(() =>
+      expect(listCalls.filter((path) => path === ".").length).toBeGreaterThan(1),
+    );
+
+    // The trash icon clears finished rows after confirmation.
+    fireEvent.click(screen.getByRole("button", { name: "Clear finished transfers" }));
+    expect(await screen.findByText("Clear finished uploads?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(screen.queryByText("a.txt")).toBeNull());
+    expect(await screen.findByText(/No uploads yet/)).toBeTruthy();
+    slot.lifecycle.unmount();
+  });
+
+  it("cancels a running upload from the Upload Status section", async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: () => ({
+        path: ".",
+        entries: [{ name: "docs", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 }] as FsEntry[],
+        truncated: false,
+      }),
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const file = {
+      name: "big.bin",
+      size: 8,
+      slice: (start: number, end: number) => ({
+        arrayBuffer: async () => new Uint8Array(end - start).buffer,
+      }),
+    } as unknown as File;
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs, pluginId: "sshfs" },
+    );
+    await slot.findByText("docs");
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Upload file" }));
+    const fileInput = slot.container.querySelector<HTMLInputElement>(
+      'input[aria-label="Choose files to upload"]',
+    );
+    fireEvent.change(fileInput!, { target: { files: [file] } });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const cancelButton = await screen.findByRole("button", {
+      name: "Cancel upload of big.bin",
+    });
+    fireEvent.click(cancelButton);
+    expect(await screen.findByText("Canceled")).toBeTruthy();
     slot.lifecycle.unmount();
   });
 

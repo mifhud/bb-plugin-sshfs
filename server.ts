@@ -12,6 +12,8 @@ import {
   CLI_LIST_MAX_ENTRIES,
   DOWNLOAD_ROUTE,
   MAX_FILE_BYTES,
+  UPLOAD_CHUNK_BYTES,
+  UPLOAD_ROUTE,
   configSchema,
   mountNameSchema,
   rpcContract,
@@ -69,8 +71,32 @@ const downloadQuerySchema = z.object({
   path: z.string().min(1).max(4096),
 });
 
+const uploadQuerySchema = z.object({
+  mount: mountNameSchema,
+  path: z.string().min(1).max(4096),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const MAX_UPLOAD_BASE64_CHARS = Math.ceil(UPLOAD_CHUNK_BYTES / 3) * 4 + 4;
+const uploadBodySchema = z.object({
+  data: z
+    .string()
+    .max(MAX_UPLOAD_BASE64_CHARS)
+    .regex(
+      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
+      "Upload data must be base64",
+    ),
+});
+
 function jsonResponse(status: number, message: string): Response {
   return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+function jsonValueResponse(status: number, data: unknown): Response {
+  return new Response(JSON.stringify(data), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
@@ -272,6 +298,71 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     }
   });
 
+  // -- Uploads (chunked over SFTP) ------------------------------------------
+  //
+  // RPC carries JSON only and multipart would trip the local-route content
+  // type guard, so the frontend posts one base64 chunk at a time as JSON.
+  // Offset 0 truncates/creates the file; later chunks land at their offset.
+  // Missing parent directories are created defensively, so a target inside a
+  // folder that is not in the current listing still lands.
+  bb.http.route("POST", UPLOAD_ROUTE, async (request) => {
+    const params = new URL(request.req.url).searchParams;
+    const parsed = uploadQuerySchema.safeParse({
+      mount: params.get("mount") ?? "",
+      path: params.get("path") ?? "",
+      offset: params.get("offset") ?? undefined,
+    });
+    if (!parsed.success) {
+      return jsonResponse(400, "Upload requires a valid mount and path");
+    }
+    const { mount: name, path, offset } = parsed.data;
+    const { configs, secrets } = await loadState();
+    const config = configs.find((candidate) => candidate.name === name);
+    if (config === undefined) {
+      return jsonResponse(404, `No SSH FS config named "${name}".`);
+    }
+    let lease: Awaited<ReturnType<typeof manager.lease>>;
+    try {
+      lease = await manager.lease(name, config, sshConnectConfig(config, secrets));
+    } catch (error) {
+      return jsonResponse(
+        502,
+        `Connection failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      const abs = resolveRemote(lease.root, path);
+      const slash = path.lastIndexOf("/");
+      const parentAbs =
+        slash < 0 ? lease.root : resolveRemote(lease.root, path.slice(0, slash));
+      await ensureRemoteDir(lease.session, parentAbs);
+
+      let payload: unknown;
+      try {
+        payload = await request.req.json();
+      } catch {
+        return jsonResponse(400, "Upload body must be JSON");
+      }
+      const body = uploadBodySchema.safeParse(payload);
+      if (!body.success) {
+        return jsonResponse(400, "Upload body must contain base64 data");
+      }
+      const chunk = Buffer.from(body.data.data, "base64");
+      if (chunk.byteLength > UPLOAD_CHUNK_BYTES) {
+        return jsonResponse(
+          413,
+          `Upload chunk too large (max ${UPLOAD_CHUNK_BYTES} bytes)`,
+        );
+      }
+      const written = await lease.session.writeChunk(abs, chunk, offset, offset === 0);
+      return jsonValueResponse(200, { size: written.size, mtimeMs: written.mtimeMs });
+    } catch (error) {
+      return jsonResponse(400, error instanceof Error ? error.message : String(error));
+    } finally {
+      lease.release();
+    }
+  });
+
   function configView(config: SshFsConfig, secrets: ConfigSecrets): ConfigView {
     return {
       ...config,
@@ -321,6 +412,25 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     const config = configs.find((candidate) => candidate.name === name);
     if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
     for (const rel of rels) resolveRemote(config.root ?? "/", rel);
+  }
+
+  /**
+   * Create a remote directory (and any missing parents) for uploads. Existing
+   * segments are left alone; a missing one is created and a real failure
+   * (permission, not a directory) propagates with the SFTP error.
+   */
+  async function ensureRemoteDir(session: SftpSession, absDir: string): Promise<void> {
+    if (absDir === "" || absDir === "/") return;
+    const parts = absDir.split("/").filter((part) => part !== "");
+    let current = "";
+    for (const part of parts) {
+      current = `${current}/${part}`;
+      try {
+        await session.stat(current);
+      } catch {
+        await session.mkdir(current);
+      }
+    }
   }
 /** Open a terminal tab attached to an existing local tmux session. The pane already runs `ssh` to the mount's host (started when the session was created via `tmux_create`). Throws if the session does not exist. */
 async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: string }> {
