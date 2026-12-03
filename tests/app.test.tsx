@@ -2,7 +2,9 @@
 // Frontend behavior: the SSH FS page lists configs and connects, and the
 // remote file editor loads, edits, and saves over RPC.
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { language, syntaxTree } from "@codemirror/language";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type * as SdkApp from "@get-bb/plugin-sdk/app";
 import { rpcContract } from "../contract";
@@ -44,6 +46,20 @@ if (typeof DOMRect === "function") {
   if (domRect.fromRect === undefined) {
     domRect.fromRect = fromRect;
   }
+}
+// CodeMirror measures text with Range rects; jsdom has neither method.
+if (typeof Range !== "undefined") {
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 0, 0),
+  });
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [] as unknown as DOMRectList,
+  });
+}
+if (typeof HTMLElement !== "undefined" && !HTMLElement.prototype.scrollIntoView) {
+  HTMLElement.prototype.scrollIntoView = () => {};
 }
 
 // The session store is module-level (it survives navigation by design);
@@ -1668,6 +1684,63 @@ describe("SSH FS browser", () => {
 });
 
 describe("Remote file editor", () => {
+  /** Wait for the CodeMirror view and return it. */
+  const findEditor = async (container: HTMLElement): Promise<EditorView> => {
+    await waitFor(() => expect(container.querySelector(".cm-editor")).not.toBeNull());
+    const view = EditorView.findFromDOM(
+      container.querySelector(".cm-editor") as HTMLElement,
+    );
+    if (view === null) throw new Error("CodeMirror view not found");
+    return view;
+  };
+
+  const setDocument = async (view: EditorView, value: string) => {
+    await act(async () => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: value },
+      });
+    });
+  };
+
+  const editorRpc = (options: {
+    path: string;
+    content: string;
+    isBinary?: boolean;
+    write?: (content: string) => void;
+  }) => ({
+    configs_list: neverCalled,
+    configs_save: neverCalled,
+    configs_import: neverCalled,
+    configs_export: neverCalled,
+    secrets_set: neverCalled,
+    settings_get: neverCalled,
+    mounts_connect: neverCalled,
+    mounts_disconnect: neverCalled,
+    mounts_test: neverCalled,
+    fs_list: neverCalled,
+    fs_read: () => ({
+      path: options.path,
+      content: options.content,
+      size: options.content.length,
+      mtimeMs: 1_700_000_000_000,
+      isBinary: options.isBinary ?? false,
+    }),
+    fs_write: ({ content }: { content: string }) => {
+      options.write?.(content);
+      return { size: content.length, mtimeMs: 1_700_000_001_000 };
+    },
+    fs_mkdir: neverCalled,
+    fs_delete: neverCalled,
+    fs_rename: neverCalled,
+    terminal_open: neverCalled,
+    tmux_list: neverCalled,
+    tmux_create: neverCalled,
+    tmux_delete: neverCalled,
+    terminal_write: neverCalled,
+    terminal_resize: neverCalled,
+    terminal_close: neverCalled,
+  });
+
   it("loads, edits, and saves a file over RPC", async () => {
     const writes: string[] = [];
     const slot = renderSlot<
@@ -1678,85 +1751,43 @@ describe("Remote file editor", () => {
       { subPath: "", params: { mount: "prod", path: "README.md" } },
       {
         experimental_rpcContract: rpcContract,
-        rpc: {
-          configs_list: neverCalled,
-          configs_save: neverCalled,
-          configs_import: neverCalled,
-          configs_export: neverCalled,
-          secrets_set: neverCalled,
-          settings_get: neverCalled,
-          mounts_connect: neverCalled,
-          mounts_disconnect: neverCalled,
-          mounts_test: neverCalled,
-          fs_list: neverCalled,
-          fs_read: () => ({
-            path: "README.md",
-            content: "# Hello\n",
-            size: 8,
-            mtimeMs: 1_700_000_000_000,
-            isBinary: false,
-          }),
-          fs_write: ({ content }: { content: string }) => {
-            writes.push(content);
-            return { size: content.length, mtimeMs: 1_700_000_001_000 };
-          },
-          fs_mkdir: neverCalled,
-          fs_delete: neverCalled,
-          fs_rename: neverCalled,
-          terminal_open: neverCalled,
-          tmux_list: neverCalled,
-          tmux_create: neverCalled,
-          tmux_delete: neverCalled,
-          terminal_write: neverCalled,
-          terminal_resize: neverCalled,
-          terminal_close: neverCalled,
-        },
+        rpc: editorRpc({
+          path: "README.md",
+          content: "# Hello\n",
+          write: (content) => writes.push(content),
+        }),
       },
     );
 
     await slot.findByText("prod:README.md");
-    const textarea = screen.getByRole("textbox", { name: "Edit README.md" });
-    fireEvent.change(textarea, { target: { value: "# Hello world\n" } });
+    const view = await findEditor(slot.container);
+    // The .md filename resolves a Markdown parser from language-data.
+    await waitFor(() => expect(syntaxTree(view.state).length).toBeGreaterThan(0));
+    expect(view.state.facet(language)?.name).toBe("markdown");
+
+    await setDocument(view, "# Hello world\n");
+    expect(view.state.doc.toString()).toBe("# Hello world\n");
 
     const save = screen.getByRole("button", { name: "Save" });
     expect((save as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(save);
     await waitFor(() => expect(writes).toEqual(["# Hello world\n"]));
+
+    // Ctrl/Cmd+S saves through the editor keymap.
+    await setDocument(view, "# Hello again\n");
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.keyDown(view.contentDOM, { key: "s", ctrlKey: true });
+    await waitFor(() =>
+      expect(writes).toEqual(["# Hello world\n", "# Hello again\n"]),
+    );
     slot.lifecycle.unmount();
   });
 
   it("restores an unsaved draft when the tab remounts", async () => {
     const props = { subPath: "", params: { mount: "prod", path: "README.md" } };
-    const rpc = {
-      configs_list: neverCalled,
-      configs_save: neverCalled,
-      configs_import: neverCalled,
-      configs_export: neverCalled,
-      secrets_set: neverCalled,
-      settings_get: neverCalled,
-      mounts_connect: neverCalled,
-      mounts_disconnect: neverCalled,
-      mounts_test: neverCalled,
-      fs_list: neverCalled,
-      fs_read: () => ({
-        path: "README.md",
-        content: "# Hello\n",
-        size: 8,
-        mtimeMs: 1_700_000_000_000,
-        isBinary: false,
-      }),
-      fs_write: () => ({ size: 0, mtimeMs: 1_700_000_001_000 }),
-      fs_mkdir: neverCalled,
-      fs_delete: neverCalled,
-      fs_rename: neverCalled,
-      terminal_open: neverCalled,
-      tmux_list: neverCalled,
-      tmux_create: neverCalled,
-      tmux_delete: neverCalled,
-      terminal_write: neverCalled,
-      terminal_resize: neverCalled,
-      terminal_close: neverCalled,
-    };
+    const rpc = editorRpc({ path: "README.md", content: "# Hello\n" });
 
     const first = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
       { component: RemoteFileEditor },
@@ -1764,8 +1795,8 @@ describe("Remote file editor", () => {
       { experimental_rpcContract: rpcContract, rpc },
     );
     await first.findByText("prod:README.md");
-    const textarea = screen.getByRole("textbox", { name: "Edit README.md" });
-    fireEvent.change(textarea, { target: { value: "# Hello world\n" } });
+    const firstView = await findEditor(first.container);
+    await setDocument(firstView, "# Hello world\n");
     expect(getDirtyDraft("prod", "README.md")?.content).toBe("# Hello world\n");
     first.lifecycle.unmount(); // "switch away to another tab"
 
@@ -1775,8 +1806,8 @@ describe("Remote file editor", () => {
       { experimental_rpcContract: rpcContract, rpc },
     );
     await second.findByText("prod:README.md");
-    const restored = screen.getByRole("textbox", { name: "Edit README.md" }) as HTMLTextAreaElement;
-    expect(restored.value).toBe("# Hello world\n");
+    const secondView = await findEditor(second.container);
+    expect(secondView.state.doc.toString()).toBe("# Hello world\n");
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
     second.lifecycle.unmount();
   });
@@ -1790,36 +1821,7 @@ describe("Remote file editor", () => {
       { subPath: "", params: { mount: "prod", path: "logo.png" } },
       {
         experimental_rpcContract: rpcContract,
-        rpc: {
-          configs_list: neverCalled,
-          configs_save: neverCalled,
-          configs_import: neverCalled,
-          configs_export: neverCalled,
-          secrets_set: neverCalled,
-          settings_get: neverCalled,
-          mounts_connect: neverCalled,
-          mounts_disconnect: neverCalled,
-          mounts_test: neverCalled,
-          fs_list: neverCalled,
-          fs_read: () => ({
-            path: "logo.png",
-            content: "",
-            size: 4096,
-            mtimeMs: 1_700_000_000_000,
-            isBinary: true,
-          }),
-          fs_write: neverCalled,
-          fs_mkdir: neverCalled,
-          fs_delete: neverCalled,
-          fs_rename: neverCalled,
-          terminal_open: neverCalled,
-          tmux_list: neverCalled,
-          tmux_create: neverCalled,
-          tmux_delete: neverCalled,
-          terminal_write: neverCalled,
-          terminal_resize: neverCalled,
-          terminal_close: neverCalled,
-        },
+        rpc: editorRpc({ path: "logo.png", content: "", isBinary: true }),
       },
     );
     await slot.findByText(/binary file/i);
@@ -1827,136 +1829,63 @@ describe("Remote file editor", () => {
     slot.lifecycle.unmount();
   });
 
-  it("finds, navigates, and replaces like the Monaco widget", async () => {
-    const rpc = {
-      configs_list: neverCalled,
-      configs_save: neverCalled,
-      configs_import: neverCalled,
-      configs_export: neverCalled,
-      secrets_set: neverCalled,
-      settings_get: neverCalled,
-      mounts_connect: neverCalled,
-      mounts_disconnect: neverCalled,
-      mounts_test: neverCalled,
-      fs_list: neverCalled,
-      fs_read: () => ({
-        path: "README.md",
-        content: "# Hello world\nhello again\n",
-        size: 27,
-        mtimeMs: 1_700_000_000_000,
-        isBinary: false,
-      }),
-      fs_write: neverCalled,
-      fs_mkdir: neverCalled,
-      fs_delete: neverCalled,
-      fs_rename: neverCalled,
-      terminal_open: neverCalled,
-      tmux_list: neverCalled,
-      tmux_create: neverCalled,
-      tmux_delete: neverCalled,
-      terminal_write: neverCalled,
-      terminal_resize: neverCalled,
-      terminal_close: neverCalled,
-    };
-    const slot = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
+  it("uses CodeMirror's built-in find and replace panel", async () => {
+    const writes: string[] = [];
+    const slot = renderSlot<
+      { subPath: string; params: unknown },
+      typeof rpcContract
+    >(
       { component: RemoteFileEditor },
       { subPath: "", params: { mount: "prod", path: "README.md" } },
-      { experimental_rpcContract: rpcContract, rpc },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: editorRpc({
+          path: "README.md",
+          content: "# Hello world\nhello again\n",
+          write: (content) => writes.push(content),
+        }),
+      },
     );
-    await slot.findByText("prod:README.md");
-    const textarea = screen.getByRole("textbox", { name: "Edit README.md" });
 
-    // Ctrl+F opens the find bar; both matches are highlighted and counted.
-    fireEvent.keyDown(textarea, { key: "f", ctrlKey: true });
+    await slot.findByText("prod:README.md");
+    const view = await findEditor(slot.container);
+
+    // Ctrl/Cmd+F opens the stock CodeMirror search panel.
+    fireEvent.keyDown(view.contentDOM, { key: "f", ctrlKey: true });
     const findInput = await screen.findByRole("textbox", { name: "Find" });
+    expect(screen.getByRole("button", { name: "next" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "replace all" })).toBeTruthy();
+
+    // Both case-insensitive matches are highlighted; next selects one.
     fireEvent.change(findInput, { target: { value: "hello" } });
-    await waitFor(() => expect(screen.getByText("1/2")).toBeTruthy());
-    expect(document.querySelectorAll("mark")).toHaveLength(2);
-    // The textarea turns transparent so the highlight layer shows through.
-    expect(textarea.className).toContain("bg-transparent");
+    fireEvent.keyUp(findInput, { key: "o" });
+    await waitFor(() =>
+      expect(slot.container.querySelectorAll(".cm-searchMatch")).toHaveLength(2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "next" }));
+    await waitFor(() =>
+      expect(slot.container.querySelectorAll(".cm-searchMatch-selected")).toHaveLength(1),
+    );
 
-    // Enter jumps to the next match.
-    fireEvent.keyDown(findInput, { key: "Enter" });
-    await waitFor(() => expect(screen.getByText("2/2")).toBeTruthy());
-
-    // Match case narrows the search to one occurrence.
-    fireEvent.click(screen.getByRole("button", { name: "Match case" }));
-    await waitFor(() => expect(screen.getByText("1/1")).toBeTruthy());
-
-    // Ctrl+H reveals the replace row; Replace swaps only the active match.
-    fireEvent.keyDown(textarea, { key: "h", ctrlKey: true });
-    const replaceInput = await screen.findByRole("textbox", { name: "Replace" });
+    // Replace All swaps every match through the built-in panel.
+    const replaceInput = screen.getByRole("textbox", { name: "Replace" });
     fireEvent.change(replaceInput, { target: { value: "Hi" } });
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    fireEvent.keyUp(replaceInput, { key: "i" });
+    fireEvent.click(screen.getByRole("button", { name: "replace all" }));
     await waitFor(() =>
-      expect((textarea as HTMLTextAreaElement).value).toBe("# Hello world\nHi again\n"),
+      expect(view.state.doc.toString()).toBe("# Hi world\nHi again\n"),
     );
 
-    // Replace All swaps every remaining match.
-    fireEvent.change(findInput, { target: { value: "o" } });
-    fireEvent.change(replaceInput, { target: { value: "0" } });
-    fireEvent.click(screen.getByRole("button", { name: "Replace all" }));
-    await waitFor(() =>
-      expect((textarea as HTMLTextAreaElement).value).toBe("# Hell0 w0rld\nHi again\n"),
-    );
-
-    // Escape closes the widget and removes the highlights.
+    // Escape closes the panel and removes the highlights.
     fireEvent.keyDown(findInput, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Find" })).toBeNull());
-    expect(document.querySelectorAll("mark")).toHaveLength(0);
-    slot.lifecycle.unmount();
-  });
-
-  it("shows the regex toggle and invalid-expression state", async () => {
-    const rpc = {
-      configs_list: neverCalled,
-      configs_save: neverCalled,
-      configs_import: neverCalled,
-      configs_export: neverCalled,
-      secrets_set: neverCalled,
-      settings_get: neverCalled,
-      mounts_connect: neverCalled,
-      mounts_disconnect: neverCalled,
-      mounts_test: neverCalled,
-      fs_list: neverCalled,
-      fs_read: () => ({
-        path: "README.md",
-        content: "cat bat cot\n",
-        size: 12,
-        mtimeMs: 1_700_000_000_000,
-        isBinary: false,
-      }),
-      fs_write: neverCalled,
-      fs_mkdir: neverCalled,
-      fs_delete: neverCalled,
-      fs_rename: neverCalled,
-      terminal_open: neverCalled,
-      tmux_list: neverCalled,
-      tmux_create: neverCalled,
-      tmux_delete: neverCalled,
-      terminal_write: neverCalled,
-      terminal_resize: neverCalled,
-      terminal_close: neverCalled,
-    };
-    const slot = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
-      { component: RemoteFileEditor },
-      { subPath: "", params: { mount: "prod", path: "README.md" } },
-      { experimental_rpcContract: rpcContract, rpc },
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "Find" })).toBeNull(),
     );
-    await slot.findByText("prod:README.md");
-    const textarea = screen.getByRole("textbox", { name: "Edit README.md" });
-    fireEvent.keyDown(textarea, { key: "f", ctrlKey: true });
-    const findInput = await screen.findByRole("textbox", { name: "Find" });
+    expect(slot.container.querySelectorAll(".cm-searchMatch")).toHaveLength(0);
 
-    // Regex mode matches both c.t words; the regex toggle reports state.
-    fireEvent.click(screen.getByRole("button", { name: "Use regular expression" }));
-    fireEvent.change(findInput, { target: { value: "c.t" } });
-    await waitFor(() => expect(screen.getByText("1/2")).toBeTruthy());
-
-    // An unterminated group shows the invalid state instead of a count.
-    fireEvent.change(findInput, { target: { value: "(" } });
-    await waitFor(() => expect(screen.getByText("Invalid expr.")).toBeTruthy());
-    expect(document.querySelectorAll("mark")).toHaveLength(0);
+    // Ctrl/Cmd+H reopens the same panel (with the built-in replace row).
+    fireEvent.keyDown(view.contentDOM, { key: "h", ctrlKey: true });
+    await screen.findByRole("textbox", { name: "Replace" });
     slot.lifecycle.unmount();
   });
 
@@ -1986,36 +1915,10 @@ describe("Remote file editor", () => {
         { subPath: "", params: { mount: longMount, path: longPath } },
         {
           experimental_rpcContract: rpcContract,
-          rpc: {
-            configs_list: neverCalled,
-            configs_save: neverCalled,
-            configs_import: neverCalled,
-            configs_export: neverCalled,
-            secrets_set: neverCalled,
-            settings_get: neverCalled,
-            mounts_connect: neverCalled,
-            mounts_disconnect: neverCalled,
-            mounts_test: neverCalled,
-            fs_list: neverCalled,
-            fs_read: () => ({
-              path: longPath,
-              content: "hello world\n",
-              size: 12,
-              mtimeMs: 1_700_000_000_000,
-              isBinary: false,
-            }),
-            fs_write: neverCalled,
-            fs_mkdir: neverCalled,
-            fs_delete: neverCalled,
-            fs_rename: neverCalled,
-            terminal_open: neverCalled,
-            tmux_list: neverCalled,
-            tmux_create: neverCalled,
-            tmux_delete: neverCalled,
-            terminal_write: neverCalled,
-            terminal_resize: neverCalled,
-            terminal_close: neverCalled,
-          },
+          rpc: editorRpc({
+            path: longPath,
+            content: "hello world\n",
+          }),
         },
       );
 
@@ -2052,200 +1955,5 @@ describe("Remote file editor", () => {
     } finally {
       globalThis.ResizeObserver = OriginalRO;
     }
-  });
-
-  it("hides non-essential find toggles when the bar is narrow", async () => {
-    const roCallbacks = new Map<Element, () => void>();
-    const OriginalRO = globalThis.ResizeObserver;
-    globalThis.ResizeObserver = class MockRO {
-      cb: () => void;
-      constructor(cb: ResizeObserverCallback) {
-        this.cb = cb as () => void;
-      }
-      observe(target: Element) {
-        roCallbacks.set(target, this.cb);
-      }
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-
-    try {
-      const slot = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
-        { component: RemoteFileEditor },
-        { subPath: "", params: { mount: "prod", path: "README.md" } },
-        {
-          experimental_rpcContract: rpcContract,
-          rpc: {
-            configs_list: neverCalled,
-            configs_save: neverCalled,
-            configs_import: neverCalled,
-            configs_export: neverCalled,
-            secrets_set: neverCalled,
-            settings_get: neverCalled,
-            mounts_connect: neverCalled,
-            mounts_disconnect: neverCalled,
-            mounts_test: neverCalled,
-            fs_list: neverCalled,
-            fs_read: () => ({
-              path: "README.md",
-              content: "# Hello world\nhello again\n",
-              size: 27,
-              mtimeMs: 1_700_000_000_000,
-              isBinary: false,
-            }),
-            fs_write: neverCalled,
-            fs_mkdir: neverCalled,
-            fs_delete: neverCalled,
-            fs_rename: neverCalled,
-            terminal_open: neverCalled,
-            tmux_list: neverCalled,
-            tmux_create: neverCalled,
-            tmux_delete: neverCalled,
-            terminal_write: neverCalled,
-            terminal_resize: neverCalled,
-            terminal_close: neverCalled,
-          },
-        },
-      );
-
-      await slot.findByText("prod:README.md");
-      const textarea = screen.getByRole("textbox", { name: "Edit README.md" });
-
-      // Open the find bar (Ctrl+F) and expand the replace row
-      fireEvent.keyDown(textarea, { key: "f", ctrlKey: true });
-      const findInput = await screen.findByRole("textbox", { name: "Find" });
-      fireEvent.click(screen.getByRole("button", { name: "Show replace" }));
-
-      // Non-essential toggles are visible (not compact)
-      const matchCase = screen.getByRole("button", { name: "Match case" });
-      const wholeWord = screen.getByRole("button", { name: "Match whole word" });
-      const useRegex = screen.getByRole("button", { name: "Use regular expression" });
-      const preserveCase = screen.getByRole("button", { name: "Preserve case" });
-      const replaceBtn = screen.getByRole("button", { name: "Replace" });
-      const replaceAllBtn = screen.getByRole("button", { name: "Replace all" });
-
-      expect(matchCase.className).toContain("sm:inline-flex");
-      expect(wholeWord.className).toContain("sm:inline-flex");
-      expect(useRegex.className).toContain("sm:inline-flex");
-      expect(preserveCase.className).toContain("sm:inline-flex");
-      expect(replaceBtn.className).toContain("sm:inline-flex");
-      expect(replaceAllBtn.className).toContain("sm:inline-flex");
-
-      // Locate the find-bar container and simulate a narrow width (< 320 px)
-      const findBar = findInput.closest(
-        'div[class*="grid"][class*="gap-0.5"][class*="border-b"]',
-      ) as HTMLElement;
-      expect(findBar).not.toBeNull();
-      // With replace shown, the show-replace toggle stays on the left of the find
-      // row (it does NOT move to a middle row), and the replace row starts with a
-      // 28px spacer so both fields align at the same offset. The two input fields
-      // share the same capped width, so their lengths stay equal.
-      const toggleBtn = screen.getByRole("button", { name: "Hide replace" });
-      const rows = Array.from(findBar.children) as HTMLElement[];
-      const findRowEl = (findInput.closest("div") as HTMLElement).parentElement as HTMLElement;
-      const replaceInput = screen.getByRole("textbox", { name: "Replace" });
-      const replaceRowEl = (replaceInput.closest("div") as HTMLElement).parentElement as HTMLElement;
-      // find row first, replace row second — no separate middle row.
-      expect(rows.indexOf(findRowEl)).toBe(0);
-      expect(rows.indexOf(replaceRowEl)).toBe(1);
-      // Toggle is the first element of the find row; the replace row starts with a spacer.
-      expect(Array.from(findRowEl.children).indexOf(toggleBtn)).toBe(0);
-      expect((replaceRowEl.children[0] as HTMLElement).className).toBe("w-7");
-      // Find & Replace inputs are equal width and left-aligned to the same offset.
-      const findWrapper = findRowEl.children[1] as HTMLElement;
-      const replaceWrapper = replaceRowEl.children[1] as HTMLElement;
-      expect(findWrapper.className).toBe(replaceWrapper.className);
-      Object.defineProperty(findBar, "clientWidth", { value: 200, configurable: true });
-
-      // Trigger the compact-mode ResizeObserver callback
-      const cb = roCallbacks.get(findBar);
-      expect(cb).toBeDefined();
-      cb!();
-
-      // Non-essential toggles are now hidden (compact mode)
-      await waitFor(() => {
-        expect(matchCase.className).not.toContain("sm:inline-flex");
-      });
-      expect(wholeWord.className).not.toContain("sm:inline-flex");
-      expect(useRegex.className).not.toContain("sm:inline-flex");
-      expect(preserveCase.className).not.toContain("sm:inline-flex");
-      expect(replaceBtn.className).not.toContain("sm:inline-flex");
-      expect(replaceAllBtn.className).not.toContain("sm:inline-flex");
-
-      // Essential buttons remain present
-      expect(screen.getByRole("button", { name: "Previous match" })).toBeDefined();
-      expect(screen.getByRole("button", { name: "Next match" })).toBeDefined();
-      expect(screen.getByRole("button", { name: "Hide replace" })).toBeDefined();
-      expect(screen.getByRole("button", { name: "Close find" })).toBeDefined();
-
-      slot.lifecycle.unmount();
-    } finally {
-      globalThis.ResizeObserver = OriginalRO;
-    }
-  });
-
-  it("gives tooltips to essential find-bar icons and places show-replace before the find field", async () => {
-    const slot = renderSlot<{ subPath: string; params: unknown }, typeof rpcContract>(
-      { component: RemoteFileEditor },
-      { subPath: "", params: { mount: "prod", path: "README.md" } },
-      {
-        experimental_rpcContract: rpcContract,
-        rpc: {
-          configs_list: neverCalled,
-          configs_save: neverCalled,
-          configs_import: neverCalled,
-          configs_export: neverCalled,
-          secrets_set: neverCalled,
-          settings_get: neverCalled,
-          mounts_connect: neverCalled,
-          mounts_disconnect: neverCalled,
-          mounts_test: neverCalled,
-          fs_list: neverCalled,
-          fs_read: () => ({
-            path: "README.md",
-            content: "# Hello\n",
-            size: 8,
-            mtimeMs: 1_700_000_000_000,
-            isBinary: false,
-          }),
-          fs_write: neverCalled,
-          fs_mkdir: neverCalled,
-          fs_delete: neverCalled,
-          fs_rename: neverCalled,
-          terminal_open: neverCalled,
-          tmux_list: neverCalled,
-          tmux_create: neverCalled,
-          tmux_delete: neverCalled,
-          terminal_write: neverCalled,
-          terminal_resize: neverCalled,
-          terminal_close: neverCalled,
-        },
-      },
-    );
-
-    await slot.findByText("prod:README.md");
-    const textarea = screen.getByRole("textbox", { name: "Edit README.md" });
-    fireEvent.keyDown(textarea, { key: "f", ctrlKey: true });
-    await screen.findByRole("textbox", { name: "Find" });
-
-    // Every icon button has a tooltip
-    expect(screen.getByRole("button", { name: "Previous match" }).getAttribute("title")).toBe("Previous match (Enter)");
-    expect(screen.getByRole("button", { name: "Next match" }).getAttribute("title")).toBe("Next match (Enter)");
-    expect(screen.getByRole("button", { name: "Close find" }).getAttribute("title")).toBe("Close (Escape)");
-    expect(screen.getByRole("button", { name: "Show replace" }).getAttribute("title")).toBe("Show replace (Ctrl+H)");
-
-    // The show-replace toggle is now the first item, placed before the Find field
-    const showReplaceBtn = screen.getByRole("button", { name: "Show replace" });
-    const findInput = screen.getByRole("textbox", { name: "Find" }) as HTMLElement;
-    const findInputWrapper = findInput.closest("div")!;
-    const findRow = findInputWrapper.parentElement!;
-    const children = Array.from(findRow.children);
-    const showReplaceIdx = children.indexOf(showReplaceBtn);
-    const findInputIdx = children.indexOf(findInputWrapper);
-    // Toggle comes first and sits before the find field.
-    expect(showReplaceIdx).toBe(0);
-    expect(showReplaceIdx).toBeLessThan(findInputIdx);
-
-    slot.lifecycle.unmount();
   });
 });

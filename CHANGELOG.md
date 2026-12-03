@@ -1,4 +1,12 @@
 # Changelog
+- **CodeMirror editor**: the remote file editor now uses CodeMirror 6 instead of
+  a plain textarea. Syntax highlighting covers every language in
+  `@codemirror/language-data` (resolved from the remote filename), with line
+  numbers, bracket matching, folding, autocomplete, undo/redo, and BB's active
+  code theme. Find/replace is CodeMirror's built-in panel (**Ctrl/Cmd+F**;
+  **Ctrl/Cmd+H** opens it with the replace row) — match case, whole word,
+  regex, next/previous, replace, and replace all. Ctrl/Cmd+S still saves. The
+  old custom highlight layer and Monaco-style find widget are gone.
 - **No more "example/example" from a fast double-click**: a directory listing is now tagged with the path it came from and only rendered once it matches the current directory, so a folder clicked again before its slow response lands no longer resolves the previous directory's entry name against the new path (which navigated into a bogus doubled path and errored). In-flight listings are also superseded by newer navigation, so a slow response can’t overwrite the directory you already moved to.
 
 - **Tmux session create repaired**: the pane command now actually invokes `ssh`. It previously started with ssh's options, so the shell tried to run `-p` and the session died instantly — surfacing as "Could not establish SSH connection". The pane also authenticates the way the plugin does (saved keyPath/passphrase, or a saved password fed through `SSH_ASKPASS`), so a password-only host connects without waiting for someone to type it. Success is detected through a `LocalCommand` marker instead of guessing from `pane_current_command`, and failures now report ssh's own last output.

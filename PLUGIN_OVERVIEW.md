@@ -19,9 +19,11 @@ browse, open, edit, and save files on a remote server as if they were local.
   Export/Import buttons (next to Add) move configs between installs as a
   JSON file — saved passwords and key passphrases travel inside the file,
   so treat exports like credentials files.
-- **Remote file editor**: loads over RPC+SFTP, tracks unsaved changes, saves
-  back with Save or Ctrl/Cmd+S; binary and oversized (> 4 MiB) files are
-  refused with an explanation.
+- **Remote file editor**: loads over RPC+SFTP in CodeMirror 6, tracks unsaved
+  changes, saves back with Save or Ctrl/Cmd+S; syntax highlighting covers
+  every language in `@codemirror/language-data`, and find/replace uses the
+  built-in panel. Binary and oversized (> 4 MiB) files are refused with an
+  explanation.
 - **`bb sshfs` CLI**: `list`, `connect`, `disconnect`, `ls`, `cat`, `write`,
   `mkdir`, `rm`, `mv`, plus `export` (configs + secrets as JSON to stdout or a file)
   and `import <file|->` (merge, same names replace) — the same connection
