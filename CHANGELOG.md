@@ -1,4 +1,10 @@
 # Changelog
+- **Config form: connection-first fields and Test connection**: the add/edit
+  dialog now leads with **Host**, then **User** + **Port**, then **Name**, with
+  **Root** above **Key path** and the password last. A **Test connection**
+  button checks the current, unsaved form values without saving them — it uses
+  the typed password, falls back to the saved one when the field is blank, and
+  reports the latency or the SSH error inline.
 - **UI polish across the plugin**: the mounts panel, browser, editor, terminal,
   and dialogs now share the same compact surfaces, spacing, and empty/loading
   states. Mount cards show a status badge and a labeled **Connect**/**Disconnect**

@@ -341,10 +341,31 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       publishState(name, false);
       return { disconnected };
     },
-    mounts_test: async ({ name }) => ({
-      ok: true,
-      latencyMs: await testConnection(name),
-    }),
+    mounts_test: async ({ name, config, password }) => {
+      // The config dialog can test unsaved values before they are stored.
+      // Use a synthetic mount name so a real connection is never reused or
+      // disturbed, and always close the probe connection afterwards.
+      if (config === undefined) {
+        return { ok: true, latencyMs: await testConnection(name) };
+      }
+      const parsed = configSchema.parse(config);
+      let secrets: ConfigSecrets = {};
+      if (password !== null && password !== undefined) {
+        secrets = { [parsed.name]: { password } };
+      } else if (password === undefined) {
+        const state = await loadState();
+        const saved = state.secrets[parsed.name];
+        if (saved !== undefined) secrets = { [parsed.name]: saved };
+      }
+      const probeName = `__config_test_${randomUUID()}`;
+      const started = Date.now();
+      try {
+        await manager.connect(probeName, parsed, sshConnectConfig(parsed, secrets));
+        return { ok: true, latencyMs: Date.now() - started };
+      } finally {
+        await manager.disconnect(probeName);
+      }
+    },
     fs_list: async ({ mount, path }) => {
       await guardPaths(mount, [path]);
       return withMount(mount, async (session, root) => {

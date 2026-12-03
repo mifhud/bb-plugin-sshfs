@@ -215,7 +215,13 @@ export const rpcContract = defineRpcContract({
   },
   /** Authenticate + open SFTP + resolve the root, then close again. */
   mounts_test: {
-    input: z.object({ name: mountNameSchema }),
+    input: z.object({
+      name: mountNameSchema,
+      /** Test unsaved form values instead of the saved config. */
+      config: configSchema.optional(),
+      /** Password for the ad-hoc config: null = none, omitted = saved secret. */
+      password: z.string().max(512).nullable().optional(),
+    }),
     output: z.object({ ok: z.boolean(), latencyMs: z.number().int().min(0) }),
   },
   fs_list: {

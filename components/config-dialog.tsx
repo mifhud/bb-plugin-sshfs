@@ -4,6 +4,8 @@
 // config or the frontend store.
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { useRpc } from "@get-bb/plugin-sdk/app";
+import type { rpcContract } from "../server";
 import {
   Dialog,
   DialogContent,
@@ -16,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import type { ConfigView, SshFsConfig } from "../contract";
 import { errorMessage } from "./utils";
 
@@ -33,6 +36,7 @@ export function ConfigDialog({
   onClose: () => void;
   onSave: (config: SshFsConfig, passwordAction?: PasswordAction) => Promise<void>;
 }) {
+  const rpc = useRpc<typeof rpcContract>();
   const [name, setName] = useState("");
   const [host, setHost] = useState("");
   const [user, setUser] = useState("");
@@ -43,6 +47,8 @@ export function ConfigDialog({
   const [clearPassword, setClearPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -56,50 +62,87 @@ export function ConfigDialog({
     setClearPassword(false);
     setError(null);
     setSaving(false);
+    setTesting(false);
+    setTestResult(null);
   }, [open, initial]);
+
+  // A result belongs to the values that produced it; clear it as soon as the
+  // form changes so a stale "Connection OK" is never shown for new input.
+  useEffect(() => {
+    setTestResult(null);
+  }, [name, host, user, port, root, keyPath, password, clearPassword]);
 
   const hasSavedPassword = initial?.hasPassword === true;
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (saving) return;
+  const buildConfig = (): SshFsConfig | null => {
     if (name.trim() === "" || name.trim().length > 100) {
       setError("Name is required (max 100 characters)");
-      return;
+      return null;
     }
     if (host.trim() === "") {
       setError("Host is required");
-      return;
+      return null;
     }
     if (host.includes("@")) {
       setError("Host is the host only — put the username in the User field");
-      return;
+      return null;
     }
     const parsedPort = Number.parseInt(port, 10);
     if (port.trim() !== "" && !(Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535)) {
       setError("Port must be a number between 1 and 65535");
-      return;
+      return null;
     }
+    return {
+      name: name.trim(),
+      host: host.trim(),
+      ...(user.trim() === "" ? {} : { user: user.trim() }),
+      ...(port.trim() === "" ? {} : { port: parsedPort }),
+      root: root.trim() === "" ? "/" : root.trim(),
+      ...(keyPath.trim() === "" ? {} : { keyPath: keyPath.trim() }),
+    };
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving) return;
+    const config = buildConfig();
+    if (config === null) return;
     let passwordAction: PasswordAction | undefined;
     if (clearPassword) passwordAction = { kind: "clear" };
     else if (password !== "") passwordAction = { kind: "set", value: password };
     setError(null);
     setSaving(true);
     try {
-      await onSave(
-        {
-          name: name.trim(),
-          host: host.trim(),
-          ...(user.trim() === "" ? {} : { user: user.trim() }),
-          ...(port.trim() === "" ? {} : { port: parsedPort }),
-          root: root.trim() === "" ? "/" : root.trim(),
-          ...(keyPath.trim() === "" ? {} : { keyPath: keyPath.trim() }),
-        },
-        passwordAction,
-      );
+      await onSave(config, passwordAction);
     } catch (cause) {
       setError(errorMessage(cause));
       setSaving(false);
+    }
+  };
+
+  const test = async () => {
+    if (testing) return;
+    const config = buildConfig();
+    if (config === null) return;
+    setError(null);
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await rpc.call("mounts_test", {
+        name: config.name,
+        config,
+        // null forces "no password"; omitted reuses the saved secret.
+        ...(clearPassword
+          ? { password: null }
+          : password === ""
+            ? {}
+            : { password }),
+      });
+      setTestResult({ ok: true, message: `Connection OK (${result.latencyMs} ms)` });
+    } catch (cause) {
+      setTestResult({ ok: false, message: errorMessage(cause) });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -118,14 +161,24 @@ export function ConfigDialog({
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               Connection
             </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="cfg-host">Host</Label>
+              <Input
+                id="cfg-host"
+                value={host}
+                onChange={(event) => setHost(event.target.value)}
+                placeholder="10.0.0.5 or my-server.local"
+                autoComplete="off"
+              />
+            </div>
             <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3">
               <div className="min-w-0 space-y-1.5">
-                <Label htmlFor="cfg-name">Name</Label>
+                <Label htmlFor="cfg-user">User</Label>
                 <Input
-                  id="cfg-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="prod"
+                  id="cfg-user"
+                  value={user}
+                  onChange={(event) => setUser(event.target.value)}
+                  placeholder="deploy"
                   autoComplete="off"
                 />
               </div>
@@ -142,22 +195,12 @@ export function ConfigDialog({
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="cfg-host">Host</Label>
+              <Label htmlFor="cfg-name">Name</Label>
               <Input
-                id="cfg-host"
-                value={host}
-                onChange={(event) => setHost(event.target.value)}
-                placeholder="10.0.0.5 or my-server.local"
-                autoComplete="off"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="cfg-user">User</Label>
-              <Input
-                id="cfg-user"
-                value={user}
-                onChange={(event) => setUser(event.target.value)}
-                placeholder="deploy"
+                id="cfg-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="prod"
                 autoComplete="off"
               />
             </div>
@@ -250,6 +293,41 @@ export function ConfigDialog({
               <span className="min-w-0 break-words">{error}</span>
             </div>
           )}
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => void test()}
+              disabled={testing || saving}
+            >
+              <Icon
+                name={testing ? "Spinner" : "Plug02"}
+                className={cn("size-3.5", testing && "animate-spin")}
+              />
+              {testing ? "Testing…" : "Test connection"}
+            </Button>
+            {testResult === null ? null : (
+              <span
+                role="status"
+                aria-live="polite"
+                className={cn(
+                  "flex min-w-0 items-center gap-1 text-xs",
+                  testResult.ok
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-destructive",
+                )}
+              >
+                <Icon
+                  name={testResult.ok ? "Check" : "AlertCircle"}
+                  className="size-3.5 shrink-0"
+                />
+                <span className="min-w-0 break-words">{testResult.message}</span>
+              </span>
+            )}
+          </div>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>

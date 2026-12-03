@@ -8,7 +8,7 @@ import { language, syntaxTree } from "@codemirror/language";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type * as SdkApp from "@get-bb/plugin-sdk/app";
 import { rpcContract } from "../contract";
-import type { FsEntry } from "../contract";
+import type { FsEntry, SshFsConfig } from "../contract";
 import { RemoteFileEditor } from "../components/file-editor";
 import { getDirtyDraft, resetDraftStore, setDirtyDraft } from "../components/draft-store";
 import { resetSessionStore } from "../components/session-store";
@@ -838,6 +838,75 @@ describe("SSH FS page", () => {
       },
     );
     await slot.findByText(/No SSH FS configs yet/);
+    slot.lifecycle.unmount();
+  });
+
+  it("tests unsaved form values from the config dialog", async () => {
+    let tested: { name: string; config?: SshFsConfig; password?: string | null } | null = null;
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_rpcContract: rpcContract,
+        rpc: {
+          configs_list: () => ({ configs: [] }),
+          configs_save: neverCalled,
+          configs_import: neverCalled,
+          configs_export: neverCalled,
+          secrets_set: neverCalled,
+          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+          mounts_connect: neverCalled,
+          mounts_disconnect: neverCalled,
+          mounts_test: (input: {
+            name: string;
+            config?: SshFsConfig;
+            password?: string | null;
+          }) => {
+            tested = input;
+            return { ok: true, latencyMs: 42 };
+          },
+          fs_list: neverCalled,
+          fs_read: neverCalled,
+          fs_write: neverCalled,
+          fs_mkdir: neverCalled,
+          fs_delete: neverCalled,
+          fs_rename: neverCalled,
+          terminal_open: neverCalled,
+          tmux_list: neverCalled,
+          tmux_create: neverCalled,
+          tmux_delete: neverCalled,
+          terminal_write: neverCalled,
+          terminal_resize: neverCalled,
+          terminal_close: neverCalled,
+        },
+      },
+    );
+    await slot.findByText(/No SSH FS configs yet/);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add config" })[0]!);
+
+    fireEvent.change(await screen.findByLabelText("Host"), {
+      target: { value: "example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("User"), { target: { value: "deploy" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "stage" } });
+    fireEvent.change(screen.getByLabelText("Root (mounted directory)"), {
+      target: { value: "/srv/stage" },
+    });
+    expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("example.com");
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("stage");
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+
+    await waitFor(() => expect(tested).not.toBeNull());
+    await screen.findByText("Connection OK (42 ms)");
+    expect(tested).toMatchObject({
+      name: "stage",
+      config: {
+        name: "stage",
+        host: "example.com",
+        user: "deploy",
+        root: "/srv/stage",
+      },
+    });
     slot.lifecycle.unmount();
   });
 
