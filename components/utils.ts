@@ -13,6 +13,18 @@ export function baseName(path: string): string {
   return index < 0 ? path : path.slice(index + 1);
 }
 
+/**
+ * Absolute remote path for a root-relative path: `<root>/<rel>`. The root is
+ * used exactly as configured (`~` is preserved, resolved on the server), so a
+ * copied path matches what the mount's address bar shows.
+ */
+export function absoluteRemotePath(root: string, rel: string): string {
+  const base = root.trim().replace(/\/+$/, "");
+  if (rel === "") return base === "" ? "/" : base;
+  if (base === "" || base === "/") return `/${rel}`;
+  return `${base}/${rel}`;
+}
+
 export function segmentsRel(path: string): string[] {
   return path === "" ? [] : path.split("/");
 }

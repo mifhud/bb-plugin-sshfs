@@ -16,14 +16,19 @@ import { resetUploadStore } from "../components/upload-store";
 
 // The host download path (export) is mocked: the page reports success and
 // tests read the blob to verify the exported JSON.
-const { saveFileMock } = vi.hoisted(() => ({
+const { saveFileMock, copyToClipboardMock } = vi.hoisted(() => ({
   saveFileMock: vi.fn(
     async (_request: { fileName: string; blob?: Blob; url?: string }) => "started" as const,
   ),
+  copyToClipboardMock: vi.fn(async (_request: { text: string }) => true),
 }));
 vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
   const actual = await importOriginal<typeof SdkApp>();
-  return { ...actual, experimental_saveFile: saveFileMock };
+  return {
+    ...actual,
+    experimental_saveFile: saveFileMock,
+    experimental_copyToClipboard: copyToClipboardMock,
+  };
 });
 
 const app = await loadPluginApp(() => import("../app"));
@@ -71,6 +76,7 @@ beforeEach(() => {
   resetSessionStore();
   resetDraftStore();
   resetUploadStore();
+  copyToClipboardMock.mockClear();
   window.localStorage.clear();
 });
 afterEach(() => {
@@ -1946,6 +1952,64 @@ describe("SSH FS browser", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await waitFor(() => expect(renames).toEqual([{ from: "old.txt", to: "new.txt" }]));
+    slot.lifecycle.unmount();
+  });
+
+  it("copies relative and absolute paths from the context menu", async () => {
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: () => ({
+        path: ".",
+        entries: [
+          { name: "docs", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 },
+        ] as FsEntry[],
+        truncated: false,
+      }),
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
+    );
+    await slot.findByText("docs");
+
+    // No separator lines: the menu is a single uninterrupted stack of items.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    await screen.findByRole("menuitem", { name: "Copy Relative Path" });
+    expect(screen.queryByRole("separator")).toBeNull();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Relative Path" }));
+    await waitFor(() =>
+      expect(copyToClipboardMock).toHaveBeenLastCalledWith({ text: "docs" }),
+    );
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    await screen.findByRole("menuitem", { name: "Copy Path" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Path" }));
+    await waitFor(() =>
+      expect(copyToClipboardMock).toHaveBeenLastCalledWith({ text: "/srv/app/docs" }),
+    );
     slot.lifecycle.unmount();
   });
 

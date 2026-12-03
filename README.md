@@ -111,7 +111,9 @@ bb sshfs import -               # read the JSON from stdin
   (right-click a row for that item, or empty space for the current folder).
   A confirmation dialog appears first, then the download streams over the
   plugin's HTTP route — files as-is, folders as a ZIP archive built on the
-  fly. Symlinks, special files, and entries the SSH user cannot read are
+  fly. Right-clicking a row also offers **Copy Relative Path** and **Copy
+  Path**, and menu items are ordered by priority with no separator lines.
+  Symlinks, special files, and entries the SSH user cannot read are
   skipped, so one bad file cannot abort the archive. Nothing is buffered in
   memory, so large files and folders work; the SSH connection stays open
   until the transfer ends.

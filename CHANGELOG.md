@@ -1,4 +1,10 @@
 # Changelog
+- **Context menu: copy paths and priority ordering**: the browser's right-click
+  menu can now **Copy Relative Path** (the root-relative path the browser
+  navigates) and **Copy Path** (the absolute remote path, `<root>/<relative>`).
+  Items are ordered by priority — create → transfer → terminal → modify →
+  destructive → copy — and the separator lines between groups are gone, so the
+  menu reads as one uninterrupted stack.
 - **Upload files from the browser, with an Upload Status panel**: the right-click
   menu's **Upload file** now accepts several files at once. Files land in the
   right-clicked folder (a file row targets its parent, empty space targets the

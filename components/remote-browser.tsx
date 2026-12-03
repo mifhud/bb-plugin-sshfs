@@ -5,6 +5,7 @@
 // left sidebar's "Upload Status" section.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_saveFile,
   experimental_useAppPanel,
   experimental_usePluginId,
@@ -20,7 +21,6 @@ import {
   ContextMenuItem,
   ContextMenuPortal,
   ContextMenuTrigger,
-  ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,7 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { clearDirtyDraft, getDirtyDraft } from "./draft-store";
 import { EmptyState, LoadingState } from "./empty-state";
 import { enqueueUploads, getUploads, isActive, subscribeUploads } from "./upload-store";
-import { errorMessage, formatBytes, formatMtime, formatTerminalTarget, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
+import { absoluteRemotePath, errorMessage, formatBytes, formatMtime, formatTerminalTarget, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
 
 function EntryIcon({ kind, className }: { kind: FsEntry["kind"]; className?: string }) {
   const name = kind === "dir" ? "FolderOpen" : kind === "link" ? "Link" : "FileText";
@@ -509,6 +509,14 @@ export function RemoteBrowser({
       ? "Download folder"
       : "Download file";
 
+  /** Copy text into the clipboard of the device showing this panel. */
+  const copyPathToClipboard = (text: string, successMessage: string) => {
+    void experimental_copyToClipboard({ text }).then((copiedPath) => {
+      if (copiedPath) toast.success(successMessage);
+      else toast.error("Could not copy to the clipboard");
+    });
+  };
+
   // Refresh the listing once this mount has no more queued/running uploads:
   // a finished (or canceled) upload may have added, replaced, or partly
   // written files in the directory being browsed.
@@ -934,6 +942,9 @@ export function RemoteBrowser({
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
+          {/* Ordered by priority: create → transfer → terminal → modify →
+              destructive → copy. No separator lines; the list reads as one
+              uninterrupted stack (see the plugin's context-menu styling). */}
           <ContextMenuItem onSelect={() => setDialog({ kind: "file" })}>
             New file
           </ContextMenuItem>
@@ -943,10 +954,6 @@ export function RemoteBrowser({
           <ContextMenuItem onSelect={() => chooseUpload()}>
             Upload file
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => openTerminal(createParent, createParentLabel)}>
-            Open terminal
-          </ContextMenuItem>
-          <ContextMenuSeparator />
           <ContextMenuItem
             onSelect={() =>
               setConfirmDownload(contextEntry ?? { entry: null, path: cwd })
@@ -954,9 +961,11 @@ export function RemoteBrowser({
           >
             {downloadLabel(contextEntry)}
           </ContextMenuItem>
+          <ContextMenuItem onSelect={() => openTerminal(createParent, createParentLabel)}>
+            Open terminal
+          </ContextMenuItem>
           {contextEntry !== null ? (
             <>
-              <ContextMenuSeparator />
               <ContextMenuItem
                 onSelect={() => setDialog({ kind: "rename", entry: contextEntry.entry, path: contextEntry.path })}
               >
@@ -966,6 +975,21 @@ export function RemoteBrowser({
                 onSelect={() => setConfirmDelete(contextEntry)}
               >
                 Delete
+              </ContextMenuItem>
+              <ContextMenuItem
+                onSelect={() => copyPathToClipboard(contextEntry.path, "Relative path copied")}
+              >
+                Copy Relative Path
+              </ContextMenuItem>
+              <ContextMenuItem
+                onSelect={() =>
+                  copyPathToClipboard(
+                    absoluteRemotePath(config.root ?? "/", contextEntry.path),
+                    "Path copied",
+                  )
+                }
+              >
+                Copy Path
               </ContextMenuItem>
             </>
           ) : null}
