@@ -244,6 +244,76 @@ describe("SSH FS page", () => {
     second.lifecycle.unmount();
   });
 
+  it("navigates to a manually typed path, normalizing it against the mount root", async () => {
+    const listedPaths: string[] = [];
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: ({ path }: { path: string }) => {
+        listedPaths.push(path);
+        return {
+          path,
+          entries: (
+            path === "apps/src"
+              ? [{ name: "main.ts", kind: "file", size: 5, mtimeMs: 1, mode: 0o100644 }]
+              : [{ name: "apps", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 }]
+          ) as FsEntry[],
+          truncated: false,
+        };
+      },
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(app.navPanels[0]!, { subPath: "" }, {
+      experimental_rpcContract: rpcContract,
+      rpc: stubs,
+    });
+    await slot.findByText("apps");
+
+    // A full remote path loses the mount root; duplicate, "." and trailing
+    // slashes collapse to the root-relative path the server expects.
+    fireEvent.click(screen.getByRole("button", { name: "Edit path" }));
+    const input = (await screen.findByRole("textbox", { name: "Go to path" })) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/srv/app/apps//src/./" } });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await slot.findByText("main.ts");
+    expect(listedPaths).toContain("apps/src");
+    // Committing returns the bar to breadcrumbs.
+    expect(screen.queryByRole("textbox", { name: "Go to path" })).toBeNull();
+
+    // A traversal attempt is refused in the UI, before any RPC call.
+    const callsBefore = listedPaths.length;
+    fireEvent.click(screen.getByRole("button", { name: "Edit path" }));
+    const invalid = screen.getByRole("textbox", { name: "Go to path" });
+    fireEvent.change(invalid, { target: { value: "../etc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await slot.findByText("Path escapes the mount root");
+    expect(listedPaths).toHaveLength(callsBefore);
+
+    // Escape cancels editing without navigating.
+    fireEvent.keyDown(invalid, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Go to path" })).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
   it("expands folders in place with the chevron; the row click still navigates", async () => {
     const listedPaths: string[] = [];
     const stubs = {

@@ -81,6 +81,14 @@ bb sshfs import -               # read the JSON from stdin
   with the
   panel button, resized by dragging its edge, and reopened from the `Mounts`
   button in the browser area.
+- The address bar doubles as breadcrumb and path input: click it (or the
+  empty space after the crumbs) and it becomes a text field, Explorer-style.
+  Type a root-relative path (`src/app`) or the full remote path
+  (`/srv/app/src/app`, `~/code/src/app`) — the mount root prefix is stripped
+  automatically. Duplicate slashes and `.` segments collapse; `..`, `\`, and
+  NUL bytes are refused before any RPC. **Enter** (or **Go**) jumps there,
+  **Escape** or clicking away cancels. The bar mirrors the current directory
+  whenever you navigate by crumb or row.
 - The plug button on a mount row (or `bb sshfs test <name>`) verifies the
   connection end-to-end: SSH auth, SFTP channel, and root resolution — the
   connection is closed again unless it was already open.

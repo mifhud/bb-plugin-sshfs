@@ -1,7 +1,7 @@
 // Remote directory browser: breadcrumb navigation, dir listing, row
 // actions (open, rename, delete), a name filter, and a right-click context
 // menu with the create tools (new file / new folder).
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { experimental_useAppPanel, useRpc } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../server";
@@ -21,7 +21,7 @@ import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { clearDirtyDraft, getDirtyDraft } from "./draft-store";
-import { errorMessage, formatBytes, formatMtime, joinRel, parentRel, segmentsRel } from "./utils";
+import { errorMessage, formatBytes, formatMtime, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
 
 function EntryIcon({ kind, className }: { kind: FsEntry["kind"]; className?: string }) {
   const name = kind === "dir" ? "FolderOpen" : kind === "link" ? "Link" : "FileText";
@@ -192,6 +192,40 @@ export function RemoteBrowser({
    * means right-click hit empty space — create uses `cwd`, rename/delete
    * are disabled. */
   const [contextEntry, setContextEntry] = useState<{ entry: FsEntry; path: string } | null>(null);
+  const [pathDraft, setPathDraft] = useState(initialPath ?? "");
+  const [pathEditing, setPathEditing] = useState(false);
+  const [pathError, setPathError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPathDraft(cwd);
+    setPathEditing(false);
+    setPathError(null);
+  }, [cwd]);
+
+  const startEditingPath = () => {
+    setPathDraft(cwd);
+    setPathError(null);
+    setPathEditing(true);
+  };
+
+  const cancelEditingPath = () => {
+    setPathEditing(false);
+    setPathDraft(cwd);
+    setPathError(null);
+  };
+
+  const submitPath = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      const next = parsePathInput(pathDraft, config.root ?? "/");
+      setPathEditing(false);
+      setPathDraft(next);
+      setPathError(null);
+      navigate(next);
+    } catch (cause) {
+      setPathError(errorMessage(cause));
+    }
+  };
 
   const renameTarget =
     dialog !== null && dialog.kind === "rename" ? { entry: dialog.entry, path: dialog.path } : null;
@@ -560,38 +594,100 @@ export function RemoteBrowser({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Path dir — full-width row, then tools on their own row */}
+      {/* Explorer-style address bar: crumbs by default, edits in place on
+          click. The filter/refresh tools sit on their own row below. */}
       <div className="border-b border-border">
-        <div className="flex items-center gap-1 px-3 py-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn("h-7 px-1.5 text-xs", cwd === "" && "text-foreground")}
-            onClick={() => navigate("")}
-            aria-label="Mount root"
-          >
-            <Icon name="Terminal" className="mr-1 size-3.5" />
-            {mount}
-          </Button>
-          {crumbs.map((segment, index) => {
-            const path = crumbs.slice(0, index + 1).join("/");
-            const last = index === crumbs.length - 1;
-            return (
-              <span key={path} className="flex min-w-0 items-center gap-1">
-                <span className="text-muted-foreground">/</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={cn("h-7 px-1.5 text-xs", last && "text-foreground")}
-                  onClick={() => navigate(path)}
-                >
-                  <span className="max-w-32 truncate">{segment}</span>
-                </Button>
-              </span>
-            );
-          })}
-        </div>
-        <div className="flex items-center gap-1.5 border-t border-border px-3 py-1.5">
+        <form className="flex items-center gap-1.5 px-3 py-1.5" onSubmit={submitPath}>
+          {pathEditing ? (
+            <>
+              <Input
+                autoFocus
+                value={pathDraft}
+                onChange={(event) => {
+                  setPathDraft(event.target.value);
+                  setPathError(null);
+                }}
+                onBlur={cancelEditingPath}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelEditingPath();
+                  }
+                }}
+                placeholder="Type a path and press Enter"
+                aria-label="Go to path"
+                aria-invalid={pathError !== null}
+                spellCheck={false}
+                className="h-7 text-xs"
+              />
+              <Button
+                type="submit"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 px-2 text-xs"
+                onPointerDown={(event) => event.preventDefault()}
+              >
+                Go
+              </Button>
+            </>
+          ) : (
+            <div
+              className="flex h-7 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-md border border-input/70 px-1 hover:border-input"
+              onClick={startEditingPath}
+              title="Click to type a path"
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                className={cn("h-6 shrink-0 px-1.5 text-xs", cwd === "" && "text-foreground")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate("");
+                }}
+                aria-label="Mount root"
+              >
+                <Icon name="Terminal" className="mr-1 size-3.5" />
+                {mount}
+              </Button>
+              {crumbs.map((segment, index) => {
+                const path = crumbs.slice(0, index + 1).join("/");
+                const last = index === crumbs.length - 1;
+                return (
+                  <span key={path} className="flex min-w-0 items-center">
+                    <Icon name="ChevronRight" className="size-3 shrink-0 text-muted-foreground" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      className={cn("h-6 min-w-0 px-1.5 text-xs", last && "text-foreground")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        navigate(path);
+                      }}
+                    >
+                      <span className="max-w-32 truncate">{segment}</span>
+                    </Button>
+                  </span>
+                );
+              })}
+              <button
+                type="button"
+                className="h-full min-w-4 flex-1 cursor-text rounded-sm"
+                aria-label="Edit path"
+                title="Type a path"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  startEditingPath();
+                }}
+              />
+            </div>
+          )}
+        </form>
+        {pathError === null ? null : (
+          <p className="px-3 pb-1.5 text-xs text-destructive">{pathError}</p>
+        )}
+        <div className="flex items-center gap-1.5 px-3 pb-1.5">
           <div className="relative min-w-0 flex-1">
             <Input
               value={filter}

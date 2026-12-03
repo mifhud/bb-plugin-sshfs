@@ -475,6 +475,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
               size="icon"
               className="size-7"
               aria-label="Hide mounts panel"
+              title="Hide mounts panel"
               onClick={() => setPanelOpen(false)}
             >
               <Icon name="PanelLeft" className="size-3.5 text-muted-foreground" />
@@ -740,6 +741,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
               variant="ghost"
               size="sm"
               className="h-7 gap-1 px-2 text-xs"
+              title="Show mounts panel"
               onClick={() => setPanelOpen(true)}
             >
               <Icon name="PanelLeft" className="size-3.5" />

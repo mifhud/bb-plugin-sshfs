@@ -17,6 +17,35 @@ export function segmentsRel(path: string): string[] {
   return path === "" ? [] : path.split("/");
 }
 
+/**
+ * Normalize a manually typed browser path to a root-relative POSIX path.
+ * Accepts the full remote path (`/srv/app/src`, `~/code/src`, the mount
+ * root from the config) or a plain relative one (`src/app`, `./src//app/`)
+ * and collapses it to `src/app`. `..` escapes and backslashes are refused
+ * before any RPC call, matching the server's root confinement rule.
+ */
+export function parsePathInput(raw: string, root: string): string {
+  const value = raw.trim();
+  if (value.includes("\x00")) throw new Error("Path contains NUL bytes");
+  if (value.includes("\\")) throw new Error("Use forward slashes in paths");
+  const mountRoot = root.trim().replace(/\/+$/, "");
+  let relative = value;
+  // Strip a leading mount root or `~` so a path copied from the editor
+  // toolbar, a shell, or the config still resolves inside the mount.
+  for (const prefix of mountRoot === "~" ? ["~"] : [mountRoot, "~"]) {
+    if (prefix !== "" && prefix !== "/" && (relative === prefix || relative.startsWith(`${prefix}/`))) {
+      relative = relative.slice(prefix.length);
+      break;
+    }
+  }
+  const segments = relative.split("/").filter((segment) => segment !== "" && segment !== ".");
+  for (const segment of segments) {
+    if (segment === "..") throw new Error("Path escapes the mount root");
+    if (segment.length > 255) throw new Error("Path segment too long");
+  }
+  return segments.join("/");
+}
+
 export function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
   const units = ["KB", "MB", "GB", "TB"];

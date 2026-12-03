@@ -1,4 +1,12 @@
 # Changelog
+- **Explorer-style address bar**: the breadcrumb path is now editable in
+  place, Windows Explorer style — click the bar (or the empty space after the
+  crumbs) and it becomes a path field; **Enter** or **Go** jumps, **Escape**
+  or clicking away cancels. It accepts a root-relative path (`src/app`) or
+  the full remote path (`/srv/app/src/app`, `~/code/src/app`) — the mount
+  root is stripped automatically, and duplicate slashes and `.` segments
+  collapse. `..`, `\`, and NUL bytes are refused in the UI, before any RPC
+  call. Crumbs still navigate on click and are separated with `>` chevrons.
 - **File tab and search panel match the CodeMirror plugin**: the remote-file tab
   now uses the code icon, and its header is the same toolbar as the CodeMirror
   file opener — a file-type glyph, a click-to-copy path that front-truncates with
