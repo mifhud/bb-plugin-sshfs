@@ -1,11 +1,16 @@
 // Remote directory browser: breadcrumb navigation, dir listing, row
 // actions (open, rename, delete), a name filter, and a right-click context
-// menu with the create tools (new file / new folder).
+// menu with the create tools (new file / new folder) and downloads.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { experimental_useAppPanel, useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  experimental_saveFile,
+  experimental_useAppPanel,
+  experimental_usePluginId,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../server";
-import type { ConfigView, FsEntry } from "../contract";
+import { DOWNLOAD_ROUTE, type ConfigView, type FsEntry } from "../contract";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -113,6 +118,7 @@ export function RemoteBrowser({
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const panel = experimental_useAppPanel();
+  const pluginId = experimental_usePluginId();
 
   type SortKey = "name" | "size" | "mtimeMs";
   type SortDir = "asc" | "desc";
@@ -182,6 +188,8 @@ export function RemoteBrowser({
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<{ entry: FsEntry; path: string } | null>(null);
+  /** Download target: a row, or the current folder when `entry` is null. */
+  const [confirmDownload, setConfirmDownload] = useState<{ entry: FsEntry | null; path: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingOpen, setPendingOpen] = useState<{
     mount: string;
@@ -449,6 +457,35 @@ export function RemoteBrowser({
       setConfirmDelete(null);
     }
   };
+
+  // The browser downloads through the plugin's HTTP route: streaming a file
+  // or a folder ZIP through RPC would mean buffering it as JSON. The
+  // confirmation dialog hands the URL to the host's save-file helper.
+  const downloadTarget = async (target: { entry: FsEntry | null; path: string }) => {
+    const isDir = target.entry === null || target.entry.kind === "dir";
+    const folderName = cwd === "" ? mount : cwd.slice(cwd.lastIndexOf("/") + 1);
+    const base = target.entry?.name ?? folderName;
+    const fileName = isDir ? `${base}.zip` : base;
+    const query = new URLSearchParams({
+      mount,
+      path: target.path === "" ? "." : target.path,
+    });
+    const url =
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/http` +
+      `${DOWNLOAD_ROUTE}?${query.toString()}`;
+    try {
+      const outcome = await experimental_saveFile({ fileName, url });
+      if (outcome === "failed") toast.error(`Could not start download of ${fileName}`);
+      else toast.success(`Downloading ${fileName}`);
+    } catch (cause) {
+      toast.error(`Download failed: ${errorMessage(cause)}`);
+    }
+  };
+
+  const downloadLabel = (target: { entry: FsEntry | null } | null): string =>
+    target === null || target.entry === null || target.entry.kind === "dir"
+      ? "Download folder"
+      : "Download file";
 
   if (!config.connected) {
     return null; // the page renders the pick-a-mount hint instead
@@ -848,6 +885,14 @@ export function RemoteBrowser({
           <ContextMenuItem onSelect={() => openTerminal(createParent, createParentLabel)}>
             Open terminal
           </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() =>
+              setConfirmDownload(contextEntry ?? { entry: null, path: cwd })
+            }
+          >
+            {downloadLabel(contextEntry)}
+          </ContextMenuItem>
           {contextEntry !== null ? (
             <>
               <ContextMenuSeparator />
@@ -918,6 +963,37 @@ export function RemoteBrowser({
         extraAction={{ label: "Keep draft", onClick: keepDraftAndOpen }}
         onConfirm={discardDraftAndOpen}
         onClose={() => setPendingOpen(null)}
+      />
+      <ConfirmDialog
+        open={confirmDownload !== null}
+        title={`Download ${
+          confirmDownload?.entry?.name ??
+          (cwd === "" ? mount : cwd.slice(cwd.lastIndexOf("/") + 1))
+        }?`}
+        description={
+          confirmDownload === null ? undefined : confirmDownload.entry === null ||
+            confirmDownload.entry.kind === "dir" ? (
+            <>
+              <span className="font-mono">
+                {confirmDownload.path === "" ? "/" : confirmDownload.path}
+              </span>{" "}
+              and everything inside it will be downloaded as a ZIP archive.
+              Large folders take a while to stream.
+            </>
+          ) : (
+            <>
+              Download <span className="font-mono">{confirmDownload.path}</span> (
+              {formatBytes(confirmDownload.entry.size)}) from{" "}
+              <span className="font-mono">{config.host}</span>?
+            </>
+          )
+        }
+        confirmLabel="Download"
+        confirmVariant="default"
+        onConfirm={() => {
+          if (confirmDownload !== null) void downloadTarget(confirmDownload);
+        }}
+        onClose={() => setConfirmDownload(null)}
       />
       <ConfirmDialog
         open={confirmDelete !== null}

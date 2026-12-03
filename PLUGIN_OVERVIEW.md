@@ -15,7 +15,8 @@ browse, open, edit, and save files on a remote server as if they were local.
   password → ssh-agent.
 - **SSH FS page** (sidebar → SSH FS): mount list with live connection state,
   and a breadcrumb file browser over SFTP — dirs navigate, files open in an
-  editor tab, with new file / new folder / rename / delete and refresh. A
+  editor tab, with new file / new folder / rename / delete, a confirmation
+  dialog, and streamed file + folder (ZIP) downloads from the context menu. A
   **address bar** combines breadcrumbs and a path input: click it to type a
   directory (root-relative or full remote path; the mount root is stripped,
   and `..`/`\` are refused before any RPC), Enter/Go jumps there.

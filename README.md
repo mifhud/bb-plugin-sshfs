@@ -107,6 +107,14 @@ bb sshfs import -               # read the JSON from stdin
   box hides files and folders whose name doesn't contain the typed text;
   inside an expanded folder, a matching item keeps its ancestor folder visible
   so the hit is reachable.
+- **Download file** / **Download folder** are in the same right-click menu
+  (right-click a row for that item, or empty space for the current folder).
+  A confirmation dialog appears first, then the download streams over the
+  plugin's HTTP route — files as-is, folders as a ZIP archive built on the
+  fly. Symlinks, special files, and entries the SSH user cannot read are
+  skipped, so one bad file cannot abort the archive. Nothing is buffered in
+  memory, so large files and folders work; the SSH connection stays open
+  until the transfer ends.
 - The CLI covers the same surface headlessly:
 
 ```sh

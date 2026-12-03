@@ -35,6 +35,7 @@
     "codemirror": "^6.0.2",
     "cpu-features": "file:scripts/cpu-features-stub",
     "ssh2": "^1.16.0",
+    "yazl": "^3.3.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -59,6 +60,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/ssh2": "^1.15.4",
+    "@types/yazl": "^3.3.1",
     "better-sqlite3": "^12.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

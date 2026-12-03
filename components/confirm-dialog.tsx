@@ -1,4 +1,5 @@
-// Reusable confirm dialog (delete, discard) built on the vendored Dialog.
+// Reusable confirm dialog (delete, discard, download) built on the vendored
+// Dialog.
 import type { ReactNode } from "react";
 import {
   Dialog,
@@ -15,6 +16,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = "Delete",
+  confirmVariant = "destructive",
   extraAction,
   onConfirm,
   onClose,
@@ -23,6 +25,7 @@ export function ConfirmDialog({
   title: string;
   description?: ReactNode;
   confirmLabel?: string;
+  confirmVariant?: "default" | "destructive";
   extraAction?: { label: string; onClick: () => void; disabled?: boolean };
   onConfirm: () => void;
   onClose: () => void;
@@ -46,7 +49,7 @@ export function ConfirmDialog({
             </Button>
           )}
           <Button
-            variant="destructive"
+            variant={confirmVariant}
             onClick={() => {
               onConfirm();
               onClose();

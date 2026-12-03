@@ -5,6 +5,7 @@
 // connections after a configurable timeout. Every operation takes a lease so
 // an in-flight call is never cut off by the idle timer.
 import { Client, type ConnectConfig, type SFTPWrapper, type Stats } from "ssh2";
+import type { Readable } from "node:stream";
 import { kindFromMode, sortEntries } from "./paths";
 import type { FsEntry, SshFsConfig } from "../contract";
 
@@ -97,6 +98,16 @@ export interface SftpSession {
     maxBytes: number,
   ): Promise<{ buffer: Buffer; size: number; mtimeMs: number | null; mode: number | null }>;
   writeFile(absPath: string, content: Buffer): Promise<{ size: number; mtimeMs: number | null }>;
+  /** Entry metadata for one path (used to choose file vs. folder downloads). */
+  stat(absPath: string): Promise<{ kind: FsEntry["kind"]; size: number; mtimeMs: number | null }>;
+  /** Stream a file's bytes without buffering it in memory. */
+  createReadStream(absPath: string): Readable;
+  /**
+   * Open a file for streaming, resolving `null` when it cannot be read
+   * (missing permissions, for example). The ZIP builder uses this to skip
+   * unreadable entries instead of stalling on a stream that never starts.
+   */
+  openReadStream(absPath: string): Promise<Readable | null>;
   mkdir(absPath: string): Promise<void>;
   delete(absPath: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
@@ -242,6 +253,51 @@ export function realSession(sftp: SFTPWrapper, client: Client): SftpSession {
         size: content.length,
         mtimeMs: after?.mtime ? after.mtime * 1000 : null,
       };
+    },
+
+    async stat(absPath) {
+      let stats: Stats;
+      try {
+        stats = await lstatP(absPath);
+      } catch (error) {
+        throw friendlySftpError(`stat ${absPath}`, error);
+      }
+      return {
+        kind: kindFromMode(stats.mode),
+        size: stats.size,
+        mtimeMs: stats.mtime ? stats.mtime * 1000 : null,
+      };
+    },
+
+    createReadStream(absPath) {
+      return sftp.createReadStream(absPath);
+    },
+
+    openReadStream(absPath) {
+      return new Promise<Readable | null>((resolve) => {
+        let stream: Readable;
+        try {
+          stream = sftp.createReadStream(absPath);
+        } catch {
+          resolve(null);
+          return;
+        }
+        const cleanup = () => {
+          stream.off("open", onOpen);
+          stream.off("error", onError);
+        };
+        const onOpen = () => {
+          cleanup();
+          resolve(stream);
+        };
+        const onError = () => {
+          cleanup();
+          stream.destroy();
+          resolve(null);
+        };
+        stream.once("open", onOpen);
+        stream.once("error", onError);
+      });
     },
 
     async mkdir(absPath) {
@@ -457,15 +513,38 @@ export class SftpManager {
     connectOptions: ConnectConfig,
     fn: (session: SftpSession, root: string) => Promise<T>,
   ): Promise<T> {
+    const lease = await this.lease(name, config, connectOptions);
+    try {
+      return await fn(lease.session, lease.root);
+    } finally {
+      lease.release();
+    }
+  }
+
+  /**
+   * Hold the mount open across work that outlives the call that started it
+   * (a streamed download). The caller must call `release` when the stream
+   * finishes or is aborted; the idle timer cannot close the mount until then.
+   */
+  async lease(
+    name: string,
+    config: SshFsConfig,
+    connectOptions: ConnectConfig,
+  ): Promise<{ session: SftpSession; root: string; release(): void }> {
     const mount = await this.ensureConnected(name, config, connectOptions);
     mount.leases += 1;
     this.cancelIdleClose(mount);
-    try {
-      return await fn(mount.session, mount.root);
-    } finally {
-      mount.leases -= 1;
-      this.scheduleIdleClose(mount);
-    }
+    let released = false;
+    return {
+      session: mount.session,
+      root: mount.root,
+      release: () => {
+        if (released) return;
+        released = true;
+        mount.leases -= 1;
+        this.scheduleIdleClose(mount);
+      },
+    };
   }
 
   private async ensureConnected(

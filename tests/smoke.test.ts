@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Server } from "ssh2";
 import { connectSession, SftpManager } from "../lib/sftp";
 import { sshConnectConfig } from "../lib/config";
+import { createFolderZip } from "../lib/download";
 
 // Fixed SFTP v3 protocol constants (stable; ssh2 does not export them).
 const OPEN_MODE = { READ: 1, WRITE: 2, CREAT: 8, TRUNC: 16 };
@@ -300,6 +301,47 @@ describe("end-to-end over a real SSH transport", () => {
       session.listDir(root),
     );
     expect(final).toEqual([]);
+    manager.closeAll();
+  });
+
+  it("streams a file and builds a folder ZIP over the real SFTP transport", async () => {
+    const server = await startServer();
+    current = server;
+    writeFileSync(join(server.home, "a.txt"), "hello");
+    await mkdir(join(server.home, "docs"));
+    writeFileSync(join(server.home, "docs", "b.txt"), "bye");
+
+    const manager = new SftpManager({ idleTimeoutMs: 0 });
+    const config = { name: "smoke", host: "127.0.0.1", user: USER, port: server.port, root: server.home };
+    const options = sshConnectConfig(config, { smoke: { password: PASSWORD } });
+
+    const stat = await manager.withSession("smoke", config, options, (session, root) =>
+      session.stat(`${root}/a.txt`),
+    );
+    expect(stat).toMatchObject({ kind: "file", size: 5 });
+
+    const file = await manager.withSession("smoke", config, options, async (session, root) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of session.createReadStream(`${root}/a.txt`)) {
+        chunks.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    });
+    expect(file).toBe("hello");
+
+    const zip = await manager.withSession("smoke", config, options, async (session, root) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of createFolderZip(session, root)) {
+        chunks.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks);
+    });
+    expect(zip.subarray(0, 2).toString("utf8")).toBe("PK");
+    expect(zip.includes(Buffer.from("a.txt"))).toBe(true);
+    expect(zip.includes(Buffer.from("docs/b.txt"))).toBe(true);
+    // Let ssh2 finish the last handle-close round trips before tearing the
+    // transport down; closing mid-request throws inside its channel cleanup.
+    await new Promise((resolve) => setTimeout(resolve, 100));
     manager.closeAll();
   });
 

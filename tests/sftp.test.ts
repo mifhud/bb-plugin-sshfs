@@ -1,5 +1,6 @@
 // SftpManager lifecycle + realSession behavior against an in-memory SFTP
 // implementation (no real SSH needed).
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { realSession, SftpError, SftpManager } from "../lib/sftp";
 import type { SftpManagerOptions, SftpSession } from "../lib/sftp";
@@ -179,6 +180,9 @@ function fakeSession(calls: string[]): SftpSession {
     },
     readFile: async () => ({ buffer: Buffer.from("x"), size: 1, mtimeMs: 1, mode: 0o100644 }),
     writeFile: async () => ({ size: 1, mtimeMs: 1 }),
+    stat: async () => ({ kind: "file", size: 1, mtimeMs: 1 }),
+    createReadStream: () => Readable.from([Buffer.from("x")]),
+    openReadStream: async () => Readable.from([Buffer.from("x")]),
     mkdir: async () => undefined,
     delete: async () => undefined,
     rename: async () => undefined,

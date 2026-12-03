@@ -16,7 +16,9 @@ import { resetSessionStore } from "../components/session-store";
 // The host download path (export) is mocked: the page reports success and
 // tests read the blob to verify the exported JSON.
 const { saveFileMock } = vi.hoisted(() => ({
-  saveFileMock: vi.fn(async (_request: { fileName: string; blob: Blob }) => "started" as const),
+  saveFileMock: vi.fn(
+    async (_request: { fileName: string; blob?: Blob; url?: string }) => "started" as const,
+  ),
 }));
 vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
   const actual = await importOriginal<typeof SdkApp>();
@@ -958,7 +960,7 @@ describe("SSH FS page", () => {
       reader.readAsText(blob);
       return promise;
     };
-    const exported = JSON.parse(await blobText(request.blob));
+    const exported = JSON.parse(await blobText(request.blob!));
     expect(exported).toEqual({
       version: 1,
       configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app" }],
@@ -1011,7 +1013,7 @@ describe("SSH FS page", () => {
       reader.onload = () => resolve(String(reader.result));
       reader.readAsText(blob);
     });
-    expect(JSON.parse(await blobText(request.blob))).toEqual({
+    expect(JSON.parse(await blobText(request.blob!))).toEqual({
       version: 1,
       configs: [{ name: "prod", host: "example.com", user: "deploy", root: "/srv/app", secrets: { password: "s3cret" } }],
     });
@@ -1147,6 +1149,74 @@ describe("SSH FS browser", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(mkdirs).toEqual(["docs/src"]));
+    slot.lifecycle.unmount();
+  });
+
+  it("downloads a file or folder from the context menu after confirmation", async () => {
+    saveFileMock.mockClear();
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: () => ({
+        path: ".",
+        entries: [
+          { name: "a.txt", kind: "file", size: 12, mtimeMs: 1, mode: 0o100644 },
+          { name: "docs", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 },
+        ] as FsEntry[],
+        truncated: false,
+      }),
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs, pluginId: "sshfs" },
+    );
+    await slot.findByText("a.txt");
+
+    // A file asks for confirmation before the download starts.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "a.txt" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Download file" }));
+    expect(await screen.findByText("Download a.txt?")).toBeTruthy();
+    expect(saveFileMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saveFileMock).toHaveBeenCalledTimes(1));
+    expect(saveFileMock).toHaveBeenCalledWith({
+      fileName: "a.txt",
+      url: expect.stringContaining(
+        "/api/v1/plugins/sshfs/http/download?mount=prod&path=a.txt",
+      ),
+    });
+
+    // A folder is offered as a ZIP download.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Download folder" }));
+    expect(await screen.findByText("Download docs?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saveFileMock).toHaveBeenCalledTimes(2));
+    expect(saveFileMock).toHaveBeenLastCalledWith({
+      fileName: "docs.zip",
+      url: expect.stringContaining("mount=prod&path=docs"),
+    });
     slot.lifecycle.unmount();
   });
 

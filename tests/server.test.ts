@@ -373,3 +373,19 @@ describe("CLI", () => {
     }
   });
 });
+describe("download route", () => {
+  it("rejects a missing mount/path and an unknown mount", async () => {
+    const { harness } = await setup();
+
+    const missing = await harness.behavior.fetchHttp("GET", "/download");
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: "Download requires a valid mount and path" });
+
+    const unknown = await harness.behavior.fetchHttp(
+      "GET",
+      "/download?mount=ghost&path=.",
+    );
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: 'No SSH FS config named "ghost".' });
+  });
+});

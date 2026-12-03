@@ -133,6 +133,13 @@ export const SSHF_CHANGED = "sshfs-changed";
 /** Realtime channel for SSH terminal output streaming. */
 export const SSHF_TERMINAL_DATA = "sshfs-terminal";
 
+/**
+ * Plugin HTTP route (GET) that streams a file or folder download. It lives in
+ * the contract so the frontend can build the URL without importing the
+ * Node-only download helpers.
+ */
+export const DOWNLOAD_ROUTE = "/download";
+
 // -- tmux sessions -----------------------------------------------------------
 
 /** tmux session names may not contain `.` or `:` (tmux target syntax) nor control characters. */

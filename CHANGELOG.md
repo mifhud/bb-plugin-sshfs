@@ -1,4 +1,14 @@
 # Changelog
+- **Download files and folders from the browser**: the file tree's right-click
+  menu now has **Download file** / **Download folder** (right-click a row, or
+  empty space to download the current folder). A confirmation dialog appears
+  before anything starts. Downloads stream over a plugin HTTP route instead of
+  RPC: files are served as-is and folders as a ZIP archive built on the fly
+  from SFTP, so nothing is buffered in memory and the SSH connection stays
+  leased until the transfer finishes. A folder download skips symlinks,
+  special files, and entries the SSH user cannot read (an unreadable file used
+  to stall the ZIP forever); the archive contains the folder's contents, not an
+  extra top-level directory.
 - **Terminal tabs show the SSH endpoint**: a non-tmux terminal tab is now
   titled `user@host:port · <start directory>` (port defaults to 22) instead of
   `Terminal: <dir>`, so tabs opened on different hosts are easy to tell apart.

@@ -6,11 +6,14 @@ import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { z } from "zod";
 import {
   CLI_LIST_MAX_ENTRIES,
+  DOWNLOAD_ROUTE,
   MAX_FILE_BYTES,
   configSchema,
+  mountNameSchema,
   rpcContract,
   SSHF_CHANGED,
   SSHF_TERMINAL_DATA,
@@ -31,6 +34,7 @@ import {
   stripConfigView,
   type ConnectionEntry,
 } from "./lib/connection-file";
+import { contentDisposition, createFolderZip, downloadName } from "./lib/download";
 import { isBinaryBuffer, resolveRemote } from "./lib/paths";
 import { isTmuxSessionGone, parseTmuxList, shellQuote, tmuxSessionNameForHost } from "./lib/tmux";
 import { connectProbeReady, createConnectProbe, removeConnectProbe, runTmux } from "./lib/tmux-server";
@@ -59,6 +63,48 @@ const secretsJsonSchema = z
       return false;
     }
   }, "Must be a valid JSON object: { name: { password?, passphrase? } }");
+
+const downloadQuerySchema = z.object({
+  mount: mountNameSchema,
+  path: z.string().min(1).max(4096),
+});
+
+function jsonResponse(status: number, message: string): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+/** Wrap a Node stream in a Response, releasing the mount lease when it ends. */
+function streamResponse(
+  body: Readable,
+  fileName: string,
+  contentType: string,
+  size: number | null,
+  release: () => void,
+): Response {
+  let released = false;
+  const done = () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+  body.once("end", done);
+  body.once("close", done);
+  body.once("error", done);
+  const headers = new Headers({
+    "content-type": contentType,
+    "content-disposition": contentDisposition(fileName),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  if (size !== null) headers.set("content-length", String(size));
+  return new Response(
+    Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>,
+    { headers },
+  );
+}
 
 export default async function plugin(bb: BbPluginApi): Promise<void> {
   const settings = bb.settings.define({
@@ -163,6 +209,67 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     }
     bb.realtime.publish(SSHF_CHANGED, { kind: "configs" });
     void bb.log.info(`settings changed (${state.configs.length} configs)`);
+  });
+
+  // -- Downloads (streamed over SFTP) ---------------------------------------
+  //
+  // A browser download cannot use RPC: the response is a file, not JSON. This
+  // route streams a file as-is or a folder as a ZIP, holding the mount lease
+  // until the body finishes so the idle timer cannot close it mid-transfer.
+  bb.http.route("GET", DOWNLOAD_ROUTE, async (request) => {
+    const params = new URL(request.req.url).searchParams;
+    const parsed = downloadQuerySchema.safeParse({
+      mount: params.get("mount") ?? "",
+      path: params.get("path") ?? "",
+    });
+    if (!parsed.success) {
+      return jsonResponse(400, "Download requires a valid mount and path");
+    }
+    const { mount: name, path } = parsed.data;
+    const { configs, secrets } = await loadState();
+    const config = configs.find((candidate) => candidate.name === name);
+    if (config === undefined) {
+      return jsonResponse(404, `No SSH FS config named "${name}".`);
+    }
+    let lease: Awaited<ReturnType<typeof manager.lease>>;
+    try {
+      lease = await manager.lease(name, config, sshConnectConfig(config, secrets));
+    } catch (error) {
+      return jsonResponse(
+        502,
+        `Connection failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      const abs = resolveRemote(lease.root, path);
+      const stat = await lease.session.stat(abs);
+      if (stat.kind === "dir") {
+        const body = createFolderZip(lease.session, abs);
+        return streamResponse(
+          body,
+          downloadName(name, path, "dir"),
+          "application/zip",
+          null,
+          lease.release,
+        );
+      }
+      if (stat.kind !== "file" && stat.kind !== "link") {
+        throw new Error(`Cannot download ${path}: not a regular file`);
+      }
+      const body = lease.session.createReadStream(abs);
+      return streamResponse(
+        body,
+        downloadName(name, path, stat.kind),
+        "application/octet-stream",
+        // A symlink's lstat size is its target path, not the file it points
+        // at, so let the response use chunked encoding for links.
+        stat.kind === "file" ? stat.size : null,
+        lease.release,
+      );
+    } catch (error) {
+      lease.release();
+      return jsonResponse(400, error instanceof Error ? error.message : String(error));
+    }
   });
 
   function configView(config: SshFsConfig, secrets: ConfigSecrets): ConfigView {
