@@ -115,8 +115,8 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ConfigView | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  /** Sidebar groups collapsed by the user (expanded by default). */
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  /** Sidebar groups collapsed by the user; groups default to collapsed. */
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(loadCollapsedGroups);
   const [panelOpen, setPanelOpen] = useState(() => loadBoolean("panelOpen", true));
   const [panelWidth, setPanelWidth] = useState(() =>
     Math.min(512, Math.max(208, loadNumber("panelWidth", 288))),
@@ -304,6 +304,15 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     }
   }, [panelWidth, panelOpen]);
 
+  // Remember each group's collapsed/expanded state across navigation and reloads.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("sshfs:collapsedGroups", JSON.stringify(collapsedGroups));
+    } catch {
+      // storage unavailable: group state is session-only
+    }
+  }, [collapsedGroups]);
+
   // Any change (this page, the CLI, another window) refreshes the list and settings.
   useRealtime(SSHF_CHANGED, (payload) => {
     const change = payload as
@@ -480,10 +489,6 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const select = (name: string) => {
     setSelected(name);
     setLastSelectedMount(name);
-    // Reveal the connection's group if it was collapsed (e.g. selected from a
-    // browser tab or saved from the config dialog).
-    const group = configs?.find((config) => config.name === name)?.group ?? DEFAULT_GROUP;
-    setCollapsedGroups((state) => (state[group] === true ? { ...state, [group]: false } : state));
   };
 
   const connect = async (name: string) => {
@@ -535,7 +540,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         : candidate,
     );
     if (!exists) next.push({ ...config, connected: false, hasPassword: false });
-    const result = await rpc.call("configs_save", { configs: next.map(stripConnected) });
+    await rpc.call("configs_save", { configs: next.map(stripConnected) });
     if (passwordAction !== undefined) {
       await rpc.call("secrets_set", {
         name: config.name,
@@ -544,12 +549,11 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     }
     toast.success(exists ? `Saved ${config.name}` : `Added ${config.name}`);
     setConfigDialog(null);
-    setCollapsedGroups((state) => ({ ...state, [config.group ?? DEFAULT_GROUP]: false }));
     select(config.name);
+    // Saving a connection only persists it; connecting stays an explicit
+    // action so editing a config (or adding one) never opens an SSH session
+    // behind the user's back.
     await reload();
-    if (result.configs.some((view) => view.name === config.name)) {
-      await connect(config.name);
-    }
   };
 
   const deleteConfig = async () => {
@@ -679,7 +683,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
           ) : (
             <div className="space-y-3">
               {groupConfigs(configs).map((group) => {
-                const collapsed = collapsedGroups[group.name] === true;
+                const collapsed = collapsedGroups[group.name] !== false;
                 return (
                   <section key={group.name} className="space-y-1.5">
                     <button
@@ -1366,6 +1370,23 @@ function loadBoolean(key: string, fallback: boolean): boolean {
     return raw === null ? fallback : raw !== "0";
   } catch {
     return fallback;
+  }
+}
+
+/** Read the persisted per-group collapse map; groups missing from it default to collapsed. */
+function loadCollapsedGroups(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem("sshfs:collapsedGroups");
+    if (raw === null) return {};
+    const value: unknown = JSON.parse(raw);
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+    const groups: Record<string, boolean> = {};
+    for (const [name, collapsed] of Object.entries(value)) {
+      if (typeof collapsed === "boolean") groups[name] = collapsed;
+    }
+    return groups;
+  } catch {
+    return {};
   }
 }
  

@@ -26,7 +26,8 @@ remote home), and `keyPath`. Names are free-form labels (spaces and uppercase
 are fine). Manage configs from the **SSH FS** page (add/edit/delete + connect)
 or edit the `configs` setting directly in the plugin settings UI. Connections
 with the same `group` are shown together under a collapsible group header in
-the sidebar.
+the sidebar. Groups start collapsed, and the sidebar remembers each group's
+expanded/collapsed state across navigation and reloads.
 
 ## 2. Authenticate
 

@@ -100,6 +100,16 @@ const neverCalled = (): never => {
   throw new Error("unexpected rpc call");
 };
 
+/** Groups start collapsed; expand them all before interacting with a mount. */
+const expandAllGroups = async () => {
+  // Wait for the group headers (configs loaded), then expand only the collapsed ones.
+  await screen.findAllByRole("button", { name: /^(Expand|Collapse) group / });
+  const buttons = screen.queryAllByRole("button", { name: /^Expand group / });
+  for (const button of buttons) {
+    fireEvent.click(button);
+  }
+};
+
 const PROD_VIEW = {
   name: "prod",
   host: "example.com",
@@ -150,6 +160,7 @@ describe("SSH FS page", () => {
       },
     );
 
+    await expandAllGroups();
     await slot.findByText("prod");
     await slot.findByText(/example\.com/);
 
@@ -158,65 +169,88 @@ describe("SSH FS page", () => {
     slot.lifecycle.unmount();
   });
 
-  it("lists connections under their group headers and collapses a group", async () => {
+  it("lists connections under their group headers, collapses by default, and remembers the state", async () => {
+    const stubs = {
+      configs_list: () => ({
+        configs: [
+          { ...PROD_VIEW, name: "ssh1", group: "SIT" },
+          { ...PROD_VIEW, name: "ssh2", group: "SIT" },
+          { ...PROD_VIEW, name: "ssh3", group: "DEV", host: "dev.example.com" },
+          // Saved before grouping existed: shown in the fallback group.
+          { ...PROD_VIEW, name: "ssh5", host: "legacy.example.com" },
+        ],
+      }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: neverCalled,
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_reconnect: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
     const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
       app.navPanels[0]!,
       { subPath: "" },
-      {
-        experimental_rpcContract: rpcContract,
-        rpc: {
-          configs_list: () => ({
-            configs: [
-              { ...PROD_VIEW, name: "ssh1", group: "SIT" },
-              { ...PROD_VIEW, name: "ssh2", group: "SIT" },
-              { ...PROD_VIEW, name: "ssh3", group: "DEV", host: "dev.example.com" },
-              // Saved before grouping existed: shown in the fallback group.
-              { ...PROD_VIEW, name: "ssh5", host: "legacy.example.com" },
-            ],
-          }),
-          configs_save: neverCalled,
-          configs_import: neverCalled,
-          configs_export: neverCalled,
-          secrets_set: neverCalled,
-          settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
-          mounts_connect: neverCalled,
-          mounts_disconnect: neverCalled,
-          mounts_test: neverCalled,
-          fs_list: neverCalled,
-          fs_read: neverCalled,
-          fs_write: neverCalled,
-          fs_mkdir: neverCalled,
-          fs_delete: neverCalled,
-          fs_rename: neverCalled,
-          terminal_open: neverCalled,
-          tmux_list: neverCalled,
-          tmux_create: neverCalled,
-          tmux_reconnect: neverCalled,
-          tmux_delete: neverCalled,
-          terminal_write: neverCalled,
-          terminal_resize: neverCalled,
-          terminal_close: neverCalled,
-        },
-      },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
     );
 
     await slot.findByText("SIT");
     await slot.findByText("DEV");
     await slot.findByText("Default");
-    await slot.findByText("ssh1");
-    await slot.findByText("ssh3");
-    await slot.findByText("ssh5");
+    // Every group starts collapsed.
+    expect(screen.queryByText("ssh1")).toBeNull();
+    expect(screen.queryByText("ssh3")).toBeNull();
+    expect(screen.queryByText("ssh5")).toBeNull();
 
-    // Collapsing one group hides only that group's connections.
-    fireEvent.click(screen.getByRole("button", { name: "Collapse group SIT" }));
-    await waitFor(() => {
-      expect(screen.queryByText("ssh1")).toBeNull();
-      expect(screen.queryByText("ssh2")).toBeNull();
-    });
-    expect(screen.getByText("ssh3")).toBeTruthy();
+    // Expanding one group reveals only that group's connections.
     fireEvent.click(screen.getByRole("button", { name: "Expand group SIT" }));
     await slot.findByText("ssh1");
+    await slot.findByText("ssh2");
+    expect(screen.queryByText("ssh3")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand group DEV" }));
+    await slot.findByText("ssh3");
     slot.lifecycle.unmount();
+
+    // The collapse/expand state survives leaving the page and coming back.
+    const second = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
+    );
+    await second.findByText("SIT");
+    expect(screen.queryByText("ssh1")).toBeTruthy(); // SIT stayed expanded
+    expect(screen.getByText("ssh3")).toBeTruthy(); // DEV stayed expanded
+    expect(screen.queryByText("ssh5")).toBeNull(); // Default stays collapsed
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse group SIT" }));
+    await waitFor(() => expect(screen.queryByText("ssh1")).toBeNull());
+    second.lifecycle.unmount();
+
+    const third = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
+    );
+    await third.findByText("SIT");
+    expect(screen.queryByText("ssh1")).toBeNull(); // collapse persisted too
+    expect(screen.getByText("ssh3")).toBeTruthy();
+    third.lifecycle.unmount();
   });
 
   it("switches between connected servers with tabs", async () => {
@@ -744,6 +778,7 @@ describe("SSH FS page", () => {
       experimental_rpcContract: rpcContract,
       rpc: stubs,
     });
+    await expandAllGroups();
     await first.findByText("prod");
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(connectCalls).toEqual(["prod"]));
@@ -800,6 +835,7 @@ describe("SSH FS page", () => {
       experimental_rpcContract: rpcContract,
       rpc: stubs,
     });
+    await expandAllGroups();
     await first.findByText("prod");
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(connectCalls).toEqual(["prod"]));
@@ -875,6 +911,7 @@ describe("SSH FS page", () => {
       experimental_rpcContract: rpcContract,
       rpc: stubs,
     });
+    await expandAllGroups();
     await first.findByText("prod");
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await first.findByText("apps");
@@ -892,6 +929,7 @@ describe("SSH FS page", () => {
       rpc: stubs,
     });
     await second.findByText(/Pick a mount on the left/);
+    await expandAllGroups();
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await second.findByText("apps");
     // Reconnecting lands on the mount root, not the stale directory.
@@ -1040,7 +1078,7 @@ describe("SSH FS page", () => {
         },
       },
     );
-    await slot.findByText("prod");
+    await slot.findByText("Default");
 
     fireEvent.click(screen.getByRole("button", { name: "Export configs" }));
     await waitFor(() => expect(saveFileMock).toHaveBeenCalledTimes(1));
@@ -1100,7 +1138,7 @@ describe("SSH FS page", () => {
         },
       },
     );
-    await slot.findByText("prod");
+    await slot.findByText("Default");
     fireEvent.click(screen.getByRole("button", { name: "Export configs" }));
     await waitFor(() => expect(saveFileMock).toHaveBeenCalledTimes(1));
     const request = saveFileMock.mock.calls[0]![0];
@@ -1154,7 +1192,7 @@ describe("SSH FS page", () => {
         },
       },
     );
-    await slot.findByText("prod");
+    await slot.findByText("Default");
 
     fireEvent.click(screen.getByRole("button", { name: "Import configs" }));
     fireEvent.change(await screen.findByLabelText("Connection JSON"), {
@@ -2347,6 +2385,7 @@ describe("SSH FS browser", () => {
       },
     );
 
+    await expandAllGroups();
     await screen.findByText(/example\.com/);
     expect(screen.queryByText("Tmux sessions")).toBeNull();
     slot.lifecycle.unmount();
@@ -2395,6 +2434,7 @@ describe("SSH FS browser", () => {
       },
     );
 
+    await expandAllGroups();
     await screen.findByText(/example\.com/);
     await screen.findByText("Tmux sessions");
     fireEvent.click(screen.getByRole("button", { name: "Expand tmux sessions for prod" }));
@@ -2472,6 +2512,7 @@ describe("SSH FS browser", () => {
       },
     );
 
+    await expandAllGroups();
     await slot.findByText(/example\.com/);
     connected = false;
     await slot.behavior.emitRealtime("sshfs-changed", {
@@ -2535,6 +2576,7 @@ describe("SSH FS browser", () => {
       },
     );
 
+    await expandAllGroups();
     await slot.findByText(/example\.com/);
     fireEvent.click(screen.getByRole("button", { name: "Expand tmux sessions for prod" }));
     await slot.findByText("prod-live");

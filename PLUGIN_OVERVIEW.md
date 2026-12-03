@@ -15,7 +15,8 @@ browse, open, edit, and save files on a remote server as if they were local.
   RPC (`secrets_set`) that never returns the value. Auth order: key →
   password → ssh-agent.
 - **SSH FS page** (sidebar → SSH FS): mount list grouped under collapsible
-  headers with live connection state,
+  headers that start collapsed and remember their state across navigation,
+  with live connection state,
   and a breadcrumb file browser over SFTP — dirs navigate, files open in an
   editor tab, with new file / new folder / rename / delete, a confirmation
   dialog, streamed file + folder (ZIP) downloads, and multi-file uploads from
