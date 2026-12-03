@@ -38,6 +38,20 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/** Message thrown when the local `tmux` binary cannot be found. */
+export const TMUX_MISSING_MESSAGE = "tmux is not installed on this host";
+
+/**
+ * Whether a failed tmux command means the `tmux` binary is missing. Covers the
+ * shell wording (`command not found`), a normalized ENOENT (see `runTmux`), and
+ * similar "not found"/"not installed" reports.
+ */
+const TMUX_MISSING_RE = /command not found|not installed|not found|enoent/i;
+
+export function isTmuxMissing(result: TmuxExecResult): boolean {
+  return result.code !== 0 && TMUX_MISSING_RE.test(result.stderr ?? "");
+}
+
 /**
  * Parse `tmux list-sessions -F '#{session_name}:#{session_windows}:#{session_attached}:#{session_created}'`
  * output, augmented with `tmux list-panes -a -F
@@ -58,8 +72,8 @@ export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): T
     if (/no server running|error connecting to|no sessions?|no tmux server/.test(low)) {
       return [];
     }
-    if (/command not found|not found/.test(low)) {
-      throw new Error(`tmux is not installed on this host`);
+    if (isTmuxMissing(result)) {
+      throw new Error(TMUX_MISSING_MESSAGE);
     }
     throw new Error(`tmux list-sessions failed (exit ${code}): ${message}`);
   }

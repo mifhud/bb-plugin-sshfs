@@ -3,9 +3,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildTmuxChatPrompt,
+  isTmuxMissing,
   isTmuxSessionGone,
   parseTmuxList,
   shellQuote,
+  TMUX_MISSING_MESSAGE,
   tmuxSessionNameForHost,
   type TmuxExecResult,
 } from "../lib/tmux";
@@ -101,8 +103,25 @@ describe("parseTmuxList", () => {
   });
 });
 
-describe("isTmuxSessionGone", () => {
-  it("returns true for no-server-running and can't-find-session errors", () => {
+describe("isTmuxMissing", () => {
+  it("detects the normalized ENOENT wording", () => {
+    expect(isTmuxMissing(exec({ code: 127, stderr: "tmux: command not found" }))).toBe(true);
+  });
+  it("detects shell 'command not found'", () => {
+    expect(isTmuxMissing(exec({ code: 127, stderr: "bash: tmux: command not found" }))).toBe(true);
+  });
+  it("is false for successful runs and genuine errors", () => {
+    expect(isTmuxMissing(exec({ code: 0, stderr: "" }))).toBe(false);
+    expect(isTmuxMissing(exec({ code: 1, stderr: "ambiguous session: foo" }))).toBe(false);
+  });
+  it("parseTmuxList throws the shared missing message", () => {
+    expect(() => parseTmuxList(exec({ code: 127, stderr: "tmux: command not found" }))).toThrow(
+      TMUX_MISSING_MESSAGE,
+    );
+  });
+});
+
+describe("isTmuxSessionGone", () => {  it("returns true for no-server-running and can't-find-session errors", () => {
     expect(isTmuxSessionGone({ code: 1, stdout: "", stderr: "no server running on /tmp/tmux-1000/default" })).toBe(true);
     expect(isTmuxSessionGone({ code: 1, stdout: "", stderr: "can't find session: foo" })).toBe(true);
     expect(isTmuxSessionGone({ code: 1, stdout: "", stderr: "no sessions" })).toBe(true);

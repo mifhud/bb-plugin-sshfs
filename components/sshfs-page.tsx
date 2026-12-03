@@ -23,7 +23,7 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { EmptyState, LoadingState } from "./empty-state";
 import { ImportDialog } from "./import-dialog";
 import type { ConnectionEntry } from "../lib/connection-file";
-import { buildTmuxChatPrompt, tmuxSessionNameForHost } from "../lib/tmux";
+import { buildTmuxChatPrompt, TMUX_MISSING_MESSAGE, tmuxSessionNameForHost } from "../lib/tmux";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -80,8 +80,12 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [tmuxSessions, setTmuxSessions] = useState<Record<string, TmuxSession[]>>({});
   const [tmuxLoading, setTmuxLoading] = useState<Record<string, boolean>>({});
   const [tmuxExpanded, setTmuxExpanded] = useState<Record<string, boolean>>({});
+  /** Per mount: `tmux_list` failed because the local tmux binary is missing. */
+  const [tmuxUnavailable, setTmuxUnavailable] = useState<Record<string, boolean>>({});
   const [tmuxCreate, setTmuxCreate] = useState<{ mount: string; initial: string } | null>(null);
   const [tmuxDelete, setTmuxDelete] = useState<{ mount: string; session: string } | null>(null);
+  /** Mount whose tmux section found no local tmux binary (drives the info popup + inline hint). */
+  const [tmuxMissing, setTmuxMissing] = useState<{ mount: string } | null>(null);
   /** `mount:session` of the tmux row whose chat thread is being created. */
   const [chatBusy, setChatBusy] = useState<string | null>(null);
   const [configDialog, setConfigDialog] = useState<{ mode: "add" } | { mode: "edit"; config: ConfigView } | null>(null);
@@ -107,8 +111,14 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       try {
         const { sessions } = await rpc.call("tmux_list", { name });
         setTmuxSessions((s) => ({ ...s, [name]: sessions ?? [] }));
-      } catch {
+        setTmuxUnavailable((s) => (s[name] === true ? { ...s, [name]: false } : s));
+      } catch (cause) {
         setTmuxSessions((s) => ({ ...s, [name]: [] }));
+        // Keep the info popup / inline hint honest when the local tmux binary
+        // is missing; any other list error stays silent as before.
+        if (errorMessage(cause).includes(TMUX_MISSING_MESSAGE)) {
+          setTmuxUnavailable((s) => ({ ...s, [name]: true }));
+        }
       } finally {
         setTmuxLoading((s) => ({ ...s, [name]: false }));
       }
@@ -139,7 +149,13 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         await loadTmuxSessions(name);
         toast.success(`tmux session "${sessionName}" created`);
       } catch (cause) {
-        toast.error(`Failed to create tmux session: ${errorMessage(cause)}`);
+        const message = errorMessage(cause);
+        if (message.includes(TMUX_MISSING_MESSAGE)) {
+          setTmuxUnavailable((s) => ({ ...s, [name]: true }));
+          setTmuxMissing({ mount: name });
+        } else {
+          toast.error(`Failed to create tmux session: ${message}`);
+        }
       }
     },
     [rpc, loadTmuxSessions, toast],
@@ -695,7 +711,15 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                             </div>
                           </div>
                           {tmuxExpanded[config.name] ? (
-                            sessions.length === 0 ? (
+                            tmuxUnavailable[config.name] ? (
+                              <button
+                                type="button"
+                                className="w-full rounded-md bg-amber-500/10 px-2 py-1.5 text-left text-[11px] text-amber-700 hover:bg-amber-500/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:text-amber-400"
+                                onClick={() => setTmuxMissing({ mount: config.name })}
+                              >
+                                tmux is not installed on this machine. Click for install steps.
+                              </button>
+                            ) : sessions.length === 0 ? (
                               <p className="rounded-md bg-muted/30 px-2 py-1.5 text-[11px] text-muted-foreground">
                                 No tmux sessions
                               </p>
@@ -901,6 +925,11 @@ export function SshFsPage({ subPath }: { subPath: string }) {
           void deleteTmuxSession(target.mount, target.session);
         }}
         onClose={() => setTmuxDelete(null)}
+      />
+      <TmuxMissingDialog
+        open={tmuxMissing !== null}
+        mount={tmuxMissing?.mount ?? ""}
+        onClose={() => setTmuxMissing(null)}
       />
     </div>
   );
@@ -1189,6 +1218,58 @@ function TmuxCreateDialog({
             ) : (
               "Create"
             )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Info popup shown when tmux sessions cannot start because the `tmux` binary
+ * is missing on the machine running bb (tmux sessions are local, not on the
+ * remote SSH host). Install steps per package manager, then retry.
+ */
+function TmuxMissingDialog({
+  open,
+  mount,
+  onClose,
+}: {
+  open: boolean;
+  mount: string;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Icon name="AlertCircle" className="size-4 text-amber-500" />
+            tmux is not installed
+          </DialogTitle>
+          <DialogDescription>
+            tmux sessions for mount "{mount}" run on the machine running bb, not on the remote
+            SSH host. That machine has no <code className="font-mono text-[11px]">tmux</code>{" "}
+            binary, so the session could not be created.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 py-1 text-sm">
+          <p className="text-muted-foreground">Install tmux on the machine running bb, then try again:</p>
+          <div className="space-y-1 rounded-md border border-border/70 bg-muted/30 p-2 font-mono text-[11px]">
+            <p><span className="text-muted-foreground">Debian/Ubuntu ·</span> sudo apt install tmux</p>
+            <p><span className="text-muted-foreground">Fedora/RHEL ·</span> sudo dnf install tmux</p>
+            <p><span className="text-muted-foreground">Arch ·</span> sudo pacman -S tmux</p>
+            <p><span className="text-muted-foreground">macOS ·</span> brew install tmux</p>
+            <p><span className="text-muted-foreground">Windows/WSL ·</span> install inside the WSL distro</p>
+          </div>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Verify with <code className="font-mono">tmux -V</code>. You may need to restart bb after
+            installing so it picks up the new binary.
+          </p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Close
           </Button>
         </DialogFooter>
       </DialogContent>

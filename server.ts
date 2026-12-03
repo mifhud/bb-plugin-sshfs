@@ -38,7 +38,7 @@ import {
 } from "./lib/connection-file";
 import { contentDisposition, createFolderZip, downloadName } from "./lib/download";
 import { isBinaryBuffer, resolveRemote } from "./lib/paths";
-import { isTmuxSessionGone, parseTmuxList, shellQuote, tmuxSessionNameForHost } from "./lib/tmux";
+import { isTmuxMissing, isTmuxSessionGone, parseTmuxList, shellQuote, tmuxSessionNameForHost, TMUX_MISSING_MESSAGE } from "./lib/tmux";
 import { connectProbeReady, createConnectProbe, removeConnectProbe, runTmux } from "./lib/tmux-server";
 import { ShellChannel, SftpManager, type MountInfo, type SftpSession } from "./lib/sftp";
 
@@ -758,6 +758,7 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
         // session normally instead of leaving a dead pane behind.
         const create = await runTmux(["new-session", "-d", "-s", session]);
         if (create.code !== 0) {
+          if (isTmuxMissing(create)) throw new Error(TMUX_MISSING_MESSAGE);
           if (/duplicate session/.test(create.stderr ?? "")) {
             throw new Error(`tmux session "${session}" already exists`);
           }

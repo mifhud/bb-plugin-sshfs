@@ -19,18 +19,16 @@ export async function runTmux(args: string[]): Promise<TmuxExecResult> {
     const { stdout, stderr } = await execFileP("tmux", args, { encoding: "utf8" });
     return { code: 0, stdout: stdout ?? "", stderr: stderr ?? "" };
   } catch (error) {
-    const code =
-      error !== null && typeof error === "object" && typeof (error as { code?: unknown }).code === "number"
-        ? (error as { code: number }).code
-        : 1;
-    const stdout =
-      error !== null && typeof error === "object" && typeof (error as { stdout?: unknown }).stdout === "string"
-        ? (error as { stdout: string }).stdout
-        : "";
-    const stderr =
-      error !== null && typeof error === "object" && typeof (error as { stderr?: unknown }).stderr === "string"
-        ? (error as { stderr: string }).stderr
-        : String(error ?? "");
+    const raw = error as { code?: unknown; stdout?: unknown; stderr?: unknown };
+    // execFile reports a missing binary as ENOENT (`error.code === "ENOENT"`),
+    // which carries no shell "command not found" line. Normalize it to the
+    // shell wording so every caller recognizes a missing tmux from one message.
+    if (raw.code === "ENOENT") {
+      return { code: 127, stdout: "", stderr: "tmux: command not found" };
+    }
+    const code = typeof raw.code === "number" ? raw.code : 1;
+    const stdout = typeof raw.stdout === "string" ? raw.stdout : "";
+    const stderr = typeof raw.stderr === "string" ? raw.stderr : String(error ?? "");
     return { code, stdout, stderr };
   }
 }
