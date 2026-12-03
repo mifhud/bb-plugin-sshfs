@@ -1,4 +1,9 @@
 # Changelog
+- **Create files inside nested folders**: the **New file** duplicate check now
+  looks at the folder being created in instead of the current directory. A
+  same-named file in the parent no longer blocks creating `test.txt` inside an
+  expanded (or not-yet-expanded) subfolder, and a real duplicate in that folder
+  is still rejected.
 - **Download files and folders from the browser**: the file tree's right-click
   menu now has **Download file** / **Download folder** (right-click a row, or
   empty space to download the current folder). A confirmation dialog appears

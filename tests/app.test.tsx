@@ -1474,6 +1474,131 @@ describe("SSH FS browser", () => {
     slot.lifecycle.unmount();
   });
 
+  it("creates inside an expanded folder even when cwd has a same-named file", async () => {
+    const writes: Array<{ path: string; content: string }> = [];
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: ({ path }: { mount: string; path: string }) => ({
+        path,
+        entries:
+          path === "." || path === ""
+            ? ([
+                { name: "docs", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 },
+                { name: "test.txt", kind: "file", size: 3, mtimeMs: 1, mode: 0o100644 },
+              ] as FsEntry[])
+            : ([] as FsEntry[]),
+        truncated: false,
+      }),
+      fs_read: neverCalled,
+      fs_write: ({ path, content }: { path: string; content: string }) => {
+        writes.push({ path, content });
+        return { size: content.length, mtimeMs: 2 };
+      },
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
+    );
+    await slot.findByText("docs");
+
+    // The root already has test.txt; the target folder (docs) is empty.
+    fireEvent.click(screen.getByRole("button", { name: "Expand docs" }));
+    await screen.findByText("Empty");
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    await screen.findByRole("menuitem", { name: "New file" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "New file" }));
+    expect(await screen.findByText("In docs")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "New file" }), {
+      target: { value: "test.txt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(writes).toEqual([{ path: "docs/test.txt", content: "" }]));
+    expect(screen.queryByText('"test.txt" already exists here')).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
+  it("rejects a duplicate name inside a folder that is not expanded", async () => {
+    const writes: Array<{ path: string; content: string }> = [];
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: ({ path }: { mount: string; path: string }) => ({
+        path,
+        entries:
+          path === "." || path === ""
+            ? ([{ name: "docs", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 }] as FsEntry[])
+            : ([{ name: "test.txt", kind: "file", size: 3, mtimeMs: 1, mode: 0o100644 }] as FsEntry[]),
+        truncated: false,
+      }),
+      fs_read: neverCalled,
+      fs_write: ({ path, content }: { path: string; content: string }) => {
+        writes.push({ path, content });
+        return { size: content.length, mtimeMs: 2 };
+      },
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
+    );
+    await slot.findByText("docs");
+
+    // The folder's children are not loaded yet: the duplicate check must list
+    // the target folder instead of trusting the (unrelated) cwd listing.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "docs" }));
+    await screen.findByRole("menuitem", { name: "New file" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "New file" }));
+    expect(await screen.findByText("In docs")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "New file" }), {
+      target: { value: "test.txt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByText('"test.txt" already exists here')).toBeTruthy();
+    expect(writes).toEqual([]);
+    slot.lifecycle.unmount();
+  });
+
   it("filters the listing by file and folder name", async () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),

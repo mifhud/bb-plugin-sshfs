@@ -398,6 +398,20 @@ export function RemoteBrowser({
     void load(cwd, true);
   }, [cwd, load, expanded, loadChildren]);
 
+  /** Entries of the directory a create targets: the current listing or an
+   * expanded folder's children. An unloaded folder is listed first so the
+   * duplicate check always looks at the destination, not at `cwd` (which may
+   * hold a same-named file while the target folder does not). */
+  const listTargetEntries = async (path: string): Promise<FsEntry[]> => {
+    const known =
+      path === cwd
+        ? currentEntries
+        : (children[path]?.entries ?? childrenCache.current.get(path) ?? null);
+    if (known !== null) return known;
+    const result = await rpc.call("fs_list", { mount, path: path === "" ? "." : path });
+    return result.entries;
+  };
+
   const createEntry = async (value: string, kind: "file" | "folder") => {
     setDialogBusy(true);
     setDialogError(null);
@@ -407,8 +421,10 @@ export function RemoteBrowser({
       if (kind === "folder") {
         await rpc.call("fs_mkdir", { mount, path });
       } else {
-        const exists = currentEntries?.some((entry) => entry.name === value) ?? false;
-        if (exists) throw new Error(`"${value}" already exists here`);
+        const siblings = await listTargetEntries(parent);
+        if (siblings.some((entry) => entry.name === value)) {
+          throw new Error(`"${value}" already exists here`);
+        }
         await rpc.call("fs_write", { mount, path, content: "" });
       }
       toast.success(kind === "folder" ? `Created folder ${value}` : `Created ${value}`);
