@@ -462,10 +462,33 @@ export function RemoteBrowser({
   // the row (indented); hover rename/delete buttons are on top-level rows
   // only — the context menu offers them for all rows including expanded
   // children. The name filter hides entries (files and folders alike)
-  // whose name doesn't match.
+  // whose name doesn't match, but keeps an expanded ancestor visible when a
+  // matching descendant lives inside it.
+  const matchesFilter = (entry: FsEntry) =>
+    filterQuery === "" || entry.name.toLowerCase().includes(filterQuery);
+
+  const hasMatchingDescendant = (path: string): boolean => {
+    const child = children[path];
+    if (child === undefined || child.entries === null) return false;
+    return child.entries.some((entry) => {
+      if (matchesFilter(entry)) return true;
+      if (entry.kind !== "dir") return false;
+      const childPath = joinRel(path, entry.name);
+      return expanded.has(childPath) && hasMatchingDescendant(childPath);
+    });
+  };
+
   const listingRows: ReactNode[] = [];
   const buildRows = (dirEntries: FsEntry[], dirPath: string, depth: number) => {
-    const visible = filterQuery === "" ? dirEntries : dirEntries.filter((e) => e.name.toLowerCase().includes(filterQuery));
+    const visible =
+      filterQuery === ""
+        ? dirEntries
+        : dirEntries.filter((entry) => {
+            if (matchesFilter(entry)) return true;
+            if (entry.kind !== "dir") return false;
+            const path = joinRel(dirPath, entry.name);
+            return expanded.has(path) && hasMatchingDescendant(path);
+          });
     const factor = sortDir === "asc" ? 1 : -1;
     const sorted = [...visible].sort((a, b) => {
       const compare =

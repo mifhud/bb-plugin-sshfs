@@ -1393,6 +1393,70 @@ describe("SSH FS browser", () => {
     expect(screen.queryByText("apps")).toBeNull();
     slot.lifecycle.unmount();
   });
+  it("keeps an expanded folder visible when a matching item is nested inside it", async () => {
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: ({ path }: { path: string }) => ({
+        path,
+        entries: (path === "."
+          ? [
+              { name: "apps", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 },
+              { name: "cfg.ini", kind: "file", size: 2, mtimeMs: 1, mode: 0o100644 },
+            ]
+          : path === "apps"
+            ? [
+                { name: "alpha.txt", kind: "file", size: 1, mtimeMs: 1, mode: 0o100644 },
+                { name: "readme.md", kind: "file", size: 3, mtimeMs: 1, mode: 0o100644 },
+              ]
+            : []) as FsEntry[],
+        truncated: false,
+      }),
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      { experimental_rpcContract: rpcContract, rpc: stubs },
+    );
+    await slot.findByText("apps");
+    fireEvent.click(screen.getByRole("button", { name: "Expand apps" }));
+    await slot.findByText("readme.md");
+
+    // "apps" doesn't match "alpha", but it is the expanded ancestor of a
+    // matching file: keep it visible and hide only the non-matching sibling.
+    const filterInput = screen.getByRole("textbox", { name: "Filter by name" });
+    fireEvent.change(filterInput, { target: { value: "alpha" } });
+    await waitFor(() => expect(screen.getByText("alpha.txt")).toBeTruthy());
+    expect(screen.getByText("apps")).toBeTruthy();
+    expect(screen.queryByText("readme.md")).toBeNull();
+    expect(screen.queryByText("cfg.ini")).toBeNull();
+
+    // A query with no hits in the expanded subtree still shows the empty state.
+    fireEvent.change(filterInput, { target: { value: "zzz" } });
+    await waitFor(() => expect(screen.getByText(/No matches for/)).toBeTruthy());
+    expect(screen.queryByText("apps")).toBeNull();
+    slot.lifecycle.unmount();
+  });
   it("renames entries from the right-click context menu", async () => {
     const renames: Array<{ from: string; to: string }> = [];
     const stubs = {

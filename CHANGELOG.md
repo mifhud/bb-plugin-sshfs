@@ -1,4 +1,9 @@
 # Changelog
+- **Filter matches inside expanded folders**: the name filter now keeps an
+  expanded ancestor visible when a matching file or folder lives inside it.
+  Previously every row had to match on its own, so expanding `apps` and
+  filtering for `alpha` hid the whole folder (and showed "No matches") even
+  when `apps/alpha.txt` matched. Non-matching siblings stay hidden.
 - **Explorer-style address bar**: the breadcrumb path is now editable in
   place, Windows Explorer style — click the bar (or the empty space after the
   crumbs) and it becomes a path field; **Enter** or **Go** jumps, **Escape**

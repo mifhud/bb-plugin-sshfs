@@ -104,7 +104,9 @@ bb sshfs import -               # read the JSON from stdin
   regex, next/previous, replace, and replace all.
 - **New file** and **New folder** live in the right-click context menu (on a
   row or on empty space); rename and delete stay as row actions. The filter
-  box hides files and folders whose name doesn't contain the typed text.
+  box hides files and folders whose name doesn't contain the typed text;
+  inside an expanded folder, a matching item keeps its ancestor folder visible
+  so the hit is reachable.
 - The CLI covers the same surface headlessly:
 
 ```sh
