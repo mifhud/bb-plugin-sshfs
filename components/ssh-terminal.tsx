@@ -11,6 +11,13 @@ import type { rpcContract } from "../server";
 import { SSHF_TERMINAL_DATA } from "../contract";
 import { errorMessage, parseMountPath } from "./utils";
 import { EmptyState } from "./empty-state";
+import { usePointerCoarse } from "./ui/hooks/use-pointer-coarse";
+import { TerminalMobileControls } from "./terminal-mobile-controls";
+import {
+  applyTerminalControl,
+  encodeTerminalArrow,
+  type TerminalNavigationKey,
+} from "./terminal-mobile-input";
 import "@xterm/xterm/css/xterm.css";
 
 /**
@@ -27,6 +34,9 @@ export function SshTerminal({ params }: { params: unknown }) {
   const tmuxSession = target?.tmuxSession;
   const rpc = useRpc<typeof rpcContract>();
   const [openError, setOpenError] = useState<string | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [controlActive, setControlActive] = useState(false);
+  const isTouchDevice = usePointerCoarse();
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -34,6 +44,15 @@ export function SshTerminal({ params }: { params: unknown }) {
   const fitScheduledRef = useRef(false);
   const cleanupRef = useRef<(() => void) | null>(null);
   const disposedRef = useRef(false);
+  const controlActiveRef = useRef(false);
+
+  // Ctrl is a one-shot modifier for the next typed character, matching the
+  // built-in BB terminal. The ref keeps the synchronous xterm `onData`
+  // handler in sync with the toggle state.
+  const changeControlActive = useCallback((active: boolean) => {
+    controlActiveRef.current = active;
+    setControlActive(active);
+  }, []);
 
   // Receive terminal output from the server. Narrowed field-by-field instead
   // of casting the whole payload to avoid trusting an unchecked shape.
@@ -46,6 +65,7 @@ export function SshTerminal({ params }: { params: unknown }) {
     if ("closed" in payload && payload.closed === true) {
       term.writeln("\r\n\x1b[31m[Connection closed]\x1b[0m\r\n");
       sessionIdRef.current = null;
+      setSessionReady(false);
     } else if ("data" in payload && typeof payload.data === "string" && payload.data !== "") {
       term.write(payload.data);
     }
@@ -131,21 +151,41 @@ export function SshTerminal({ params }: { params: unknown }) {
           ...(tmuxSession !== undefined ? { tmuxSession } : {}),
         });
         sessionIdRef.current = result.sessionId;
+        setSessionReady(true);
 
         // xterm.js `onData` gives us every printable change (including pasted
-        // text); forward it to the SSH channel.
-        const dataDisposable = term.onData((data) => {
+        // text); forward it to the SSH channel. The mobile Ctrl modifier
+        // rewrites the next single character before it leaves the client.
+        const dataDisposable = term.onData((input) => {
           if (sessionIdRef.current === null) return;
+          let data = input;
+          if (controlActiveRef.current) {
+            data = applyTerminalControl(data);
+            changeControlActive(false);
+          }
           void rpc.call("terminal_write", { sessionId: sessionIdRef.current, data });
         });
 
-        // Initial fit after the shell handshake.
+        // Initial fit after the shell handshake. A ResizeObserver keeps the
+        // grid aligned when the window rotates, the panel resizes, or the
+        // soft keyboard opens/closes (some mobile browsers do not emit a
+        // window resize event for the latter).
         scheduleFit();
         window.addEventListener("resize", scheduleFit);
+        const visualViewport = window.visualViewport;
+        visualViewport?.addEventListener("resize", scheduleFit);
+        const resizeObserver =
+          typeof ResizeObserver === "function"
+            ? new ResizeObserver(() => scheduleFit())
+            : null;
+        resizeObserver?.observe(container);
 
         return () => {
           dataDisposable.dispose();
           window.removeEventListener("resize", scheduleFit);
+          visualViewport?.removeEventListener("resize", scheduleFit);
+          resizeObserver?.disconnect();
+          setSessionReady(false);
           if (sessionIdRef.current !== null) {
             void rpc.call("terminal_close", { sessionId: sessionIdRef.current });
           }
@@ -154,6 +194,7 @@ export function SshTerminal({ params }: { params: unknown }) {
         };
       } catch (cause) {
         const msg = errorMessage(cause);
+        setSessionReady(false);
         term.writeln(`\r\n\x1b[31m[${msg}]\x1b[0m\r\n`);
         toast.error(msg);
         return () => {
@@ -182,7 +223,49 @@ export function SshTerminal({ params }: { params: unknown }) {
         }
       });
     };
-  }, [target, mount, path, rpc, scheduleFit]);
+    // `target` is re-parsed from `params` on every render, so depend on its
+    // primitive fields instead: a re-render (Ctrl toggle, session-ready flag)
+    // must not tear down and reopen the PTY.
+  }, [mount, path, tmuxSession, rpc, scheduleFit, changeControlActive]);
+
+  const handleMobileInput = useCallback(
+    (data: string) => {
+      changeControlActive(false);
+      termRef.current?.input(data);
+    },
+    [changeControlActive],
+  );
+
+  const handleMobileArrow = useCallback(
+    (key: TerminalNavigationKey) => {
+      const term = termRef.current;
+      if (term === null) return;
+      changeControlActive(false);
+      term.input(encodeTerminalArrow(key, term.modes.applicationCursorKeysMode));
+    },
+    [changeControlActive],
+  );
+
+  const toggleKeyboard = useCallback(() => {
+    const term = termRef.current;
+    if (term === null) return;
+    if (document.activeElement === term.textarea) term.blur();
+    else term.focus();
+  }, []);
+
+  const pasteFromClipboard = useCallback(async () => {
+    const term = termRef.current;
+    if (term === null) return;
+    changeControlActive(false);
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text === "") return;
+      term.focus();
+      term.paste(text);
+    } catch {
+      toast.error("Clipboard access is not available");
+    }
+  }, [changeControlActive]);
 
   if (openError !== null) {
     return (
@@ -196,8 +279,28 @@ export function SshTerminal({ params }: { params: unknown }) {
   }
 
   return (
-    <div className="h-full w-full bg-black">
-      <div ref={containerRef} className="h-full w-full" data-sshfs-terminal="container" />
+    <div className="flex h-full w-full flex-col bg-black">
+      <div
+        ref={containerRef}
+        className="min-h-0 w-full flex-1"
+        data-sshfs-terminal="container"
+      />
+      {isTouchDevice ? (
+        <TerminalMobileControls
+          controlActive={controlActive}
+          disabled={!sessionReady}
+          onArrow={handleMobileArrow}
+          onControlChange={(active) => {
+            changeControlActive(active);
+            if (active) termRef.current?.focus();
+          }}
+          onInput={handleMobileInput}
+          onKeyboardToggle={toggleKeyboard}
+          onPaste={() => {
+            void pasteFromClipboard();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

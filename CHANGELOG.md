@@ -1,4 +1,13 @@
 # Changelog
+- **Mobile terminal key bar**: the remote terminal now shows the same touch
+  keyboard controls as BB's built-in terminal on coarse-pointer devices —
+  **Esc**, **Tab**, **Ctrl** (one-shot `^` modifier), **←**, **↓**, **↑**,
+  **→**, **Enter**, and a **More** row with **^C**, **^D**, **Home**, **End**,
+  **Paste**, and a **keyboard show/hide** button. Arrow keys honor application
+  cursor-key mode (DECCKM), keys keep the soft keyboard open while pressed, and
+  the terminal refits through a `ResizeObserver` plus `visualViewport` events so
+  rotating the device or opening the keyboard no longer leaves the grid at the
+  wrong size.
 - **Config form: connection-first fields and Test connection**: the add/edit
   dialog now leads with **Host**, then **User** + **Port**, then **Name**, with
   **Root** above **Key path** and the password last. A **Test connection**
