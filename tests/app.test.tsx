@@ -1196,12 +1196,14 @@ describe("SSH FS browser", () => {
     await screen.findByRole("menuitem", { name: "Open terminal" });
     fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal" }));
 
-    // The terminal tab opens with the right-clicked folder's path.
+    // The terminal tab opens with the right-clicked folder's path and an SSH
+    // endpoint prefix so tabs for different hosts are distinguishable.
     await waitFor(() => {
       expect(slot.experimental_tabOpenCalls).toContainEqual(
         expect.objectContaining({
           tab: expect.objectContaining({ id: "terminal" }),
           params: { mount: "prod", path: "docs" },
+          title: "deploy@example.com:22 · docs",
         }),
       );
     });

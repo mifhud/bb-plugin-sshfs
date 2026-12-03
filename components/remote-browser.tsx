@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { clearDirtyDraft, getDirtyDraft } from "./draft-store";
 import { EmptyState, LoadingState } from "./empty-state";
-import { errorMessage, formatBytes, formatMtime, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
+import { errorMessage, formatBytes, formatMtime, formatTerminalTarget, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
 
 function EntryIcon({ kind, className }: { kind: FsEntry["kind"]; className?: string }) {
   const name = kind === "dir" ? "FolderOpen" : kind === "link" ? "Link" : "FileText";
@@ -320,7 +320,9 @@ export function RemoteBrowser({
       surface: { kind: "current" },
       tab: { id: "terminal", context: { kind: "nav-panel", panelId: "sshfs" }, availability: "action" },
       params: { mount, path: dirPath },
-      title: `Terminal: ${label}`,
+      // Lead with the SSH endpoint so tabs for different hosts are easy to
+      // tell apart; the shell's starting directory follows.
+      title: `${formatTerminalTarget(config)} · ${label}`,
     });
   };
 

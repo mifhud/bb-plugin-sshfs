@@ -71,6 +71,20 @@ export function formatMtime(mtimeMs: number | null): string {
   });
 }
 
+/**
+ * `user@host:port` label for terminal tab titles. Port defaults to SSH's 22
+ * so a tab always says which endpoint the shell belongs to.
+ */
+export function formatTerminalTarget(config: {
+  user?: string | undefined;
+  host: string;
+  port?: number | undefined;
+}): string {
+  const user = config.user?.trim() ?? "";
+  const port = config.port ?? 22;
+  return `${user === "" ? "" : `${user}@`}${config.host}:${port}`;
+}
+
 /** Untrusted RPC/params payloads: narrow to what we accept. */
 export function parseMountPath(
   params: unknown,

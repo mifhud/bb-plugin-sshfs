@@ -1,4 +1,7 @@
 # Changelog
+- **Terminal tabs show the SSH endpoint**: a non-tmux terminal tab is now
+  titled `user@host:port · <start directory>` (port defaults to 22) instead of
+  `Terminal: <dir>`, so tabs opened on different hosts are easy to tell apart.
 - **Mobile terminal key bar**: the remote terminal now shows the same touch
   keyboard controls as BB's built-in terminal on coarse-pointer devices —
   **Esc**, **Tab**, **Ctrl** (one-shot `^` modifier), **←**, **↓**, **↑**,
