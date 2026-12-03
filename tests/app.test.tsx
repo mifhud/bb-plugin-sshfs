@@ -296,6 +296,125 @@ describe("SSH FS page", () => {
     slot.lifecycle.unmount();
   });
 
+  it("doesn't descend into a doubled path when a folder is clicked twice while loading", async () => {
+    const listedPaths: string[] = [];
+    const appsGate = Promise.withResolvers<void>();
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: async ({ path }: { path: string }) => {
+        listedPaths.push(path);
+        if (path === "apps") await appsGate;
+        return {
+          path,
+          entries: (
+            path === "."
+              ? [{ name: "apps", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 }]
+              : [{ name: "main.ts", kind: "file", size: 5, mtimeMs: 1, mode: 0o100644 }]
+          ) as FsEntry[],
+          truncated: false,
+        };
+      },
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(app.navPanels[0]!, { subPath: "" }, {
+      experimental_rpcContract: rpcContract,
+      rpc: stubs,
+    });
+    await slot.findByText("apps");
+
+    // Fast double-click on the same row while "apps" is still loading: after
+    // the first click the row is gone, so the second click must not resolve
+    // the old root entry name against the new path ("apps/apps").
+    const row = screen.getByRole("button", { name: "apps" });
+    fireEvent.click(row);
+    fireEvent.click(row);
+    await slot.findByText(/Loading apps/);
+
+    appsGate.resolve();
+    await slot.findByText("main.ts");
+    expect(listedPaths).toEqual([".", "apps"]);
+    slot.lifecycle.unmount();
+  });
+
+  it("ignores a slow listing that resolves after the user navigated away", async () => {
+    const listedPaths: string[] = [];
+    const appsGate = Promise.withResolvers<void>();
+    const stubs = {
+      configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),
+      configs_save: neverCalled,
+      configs_import: neverCalled,
+      configs_export: neverCalled,
+      secrets_set: neverCalled,
+      settings_get: () => ({ sessionRememberSeconds: 600, enableTmux: false }),
+      mounts_connect: neverCalled,
+      mounts_disconnect: neverCalled,
+      mounts_test: neverCalled,
+      fs_list: async ({ path }: { path: string }) => {
+        listedPaths.push(path);
+        if (path === "apps") await appsGate.promise;
+        return {
+          path,
+          entries: (
+            path === "."
+              ? [{ name: "apps", kind: "dir", size: 0, mtimeMs: 1, mode: 0o040755 }]
+              : [{ name: "main.ts", kind: "file", size: 5, mtimeMs: 1, mode: 0o100644 }]
+          ) as FsEntry[],
+          truncated: false,
+        };
+      },
+      fs_read: neverCalled,
+      fs_write: neverCalled,
+      fs_mkdir: neverCalled,
+      fs_delete: neverCalled,
+      fs_rename: neverCalled,
+      terminal_open: neverCalled,
+      tmux_list: neverCalled,
+      tmux_create: neverCalled,
+      tmux_delete: neverCalled,
+      terminal_write: neverCalled,
+      terminal_resize: neverCalled,
+      terminal_close: neverCalled,
+    };
+
+    const slot = renderSlot<{ subPath: string }, typeof rpcContract>(app.navPanels[0]!, { subPath: "" }, {
+      experimental_rpcContract: rpcContract,
+      rpc: stubs,
+    });
+    await slot.findByText("apps");
+
+    // Enter "apps" (slow), then go back to the cached root before it resolves.
+    fireEvent.click(screen.getByRole("button", { name: "apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mount root" }));
+    appsGate.resolve();
+
+    await waitFor(() => {
+      expect(listedPaths).toEqual([".", "apps"]);
+      expect(screen.getByRole("button", { name: "apps" })).toBeTruthy();
+      expect(screen.queryByText("main.ts")).toBeNull();
+    });
+    slot.lifecycle.unmount();
+  });
+
   it("asks what to do with an unsaved draft when reopening the same file", async () => {
     const stubs = {
       configs_list: () => ({ configs: [{ ...PROD_VIEW, connected: true }] }),

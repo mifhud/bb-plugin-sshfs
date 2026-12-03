@@ -202,31 +202,54 @@ export function RemoteBrowser({
     onCwdChange?.(path);
   };
 
+  // Entries are tagged with the directory that produced them; the listing only
+  // renders when that matches `cwd`. Without this, a navigation awaiting its
+  // response would keep rendering the previous directory's entries under the
+  // new path — and a second click on the same row (fast double-click) would
+  // descend into a bogus doubled path (e.g. "example/example").
+  const [entriesPath, setEntriesPath] = useState<string | null>(null);
+  const loadSeq = useRef(0);
+
   const load = useCallback(
     async (path: string, force = false) => {
+      // Supersede any in-flight listing: a slow response for an earlier
+      // directory must not land after a faster later one and overwrite it.
+      const token = ++loadSeq.current;
       const cached = cache.current.get(path);
       if (cached !== undefined && !force) {
         setEntries(cached.entries);
+        setEntriesPath(path);
         setTruncated(cached.truncated);
+        setError(null);
+        setLoading(false);
         return;
       }
       setLoading(true);
       setError(null);
+      setEntries(null);
+      setEntriesPath(null);
       try {
         const result = await rpc.call("fs_list", { mount, path: path === "" ? "." : path });
+        if (token !== loadSeq.current) return;
         cache.current.set(path, { entries: result.entries, truncated: result.truncated });
         setEntries(result.entries);
+        setEntriesPath(path);
         setTruncated(result.truncated);
       } catch (cause) {
+        if (token !== loadSeq.current) return;
         setError(errorMessage(cause));
         setEntries(null);
+        setEntriesPath(null);
         cache.current.delete(path);
       } finally {
-        setLoading(false);
+        if (token === loadSeq.current) setLoading(false);
       }
     },
     [rpc, mount],
   );
+
+  // The loaded directory's entries, or null while `cwd` is still loading.
+  const currentEntries = entriesPath === cwd ? entries : null;
 
   // Fresh state per mount: reset the cache and load the (restored) directory.
   useEffect(() => {
@@ -339,7 +362,7 @@ export function RemoteBrowser({
       if (kind === "folder") {
         await rpc.call("fs_mkdir", { mount, path });
       } else {
-        const exists = entries?.some((entry) => entry.name === value) ?? false;
+        const exists = currentEntries?.some((entry) => entry.name === value) ?? false;
         if (exists) throw new Error(`"${value}" already exists here`);
         await rpc.call("fs_write", { mount, path, content: "" });
       }
@@ -533,7 +556,7 @@ export function RemoteBrowser({
       }
     }
   };
-  if (entries !== null) buildRows(entries, cwd, 0);
+  if (currentEntries !== null) buildRows(currentEntries, cwd, 0);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -604,7 +627,7 @@ export function RemoteBrowser({
             className="min-h-0 flex-1 overflow-y-auto p-2"
             onContextMenuCapture={() => setContextEntry(null)}
           >
-            {loading && entries === null ? (
+            {loading && currentEntries === null ? (
               <p className="px-2 py-6 text-center text-sm text-muted-foreground">
                 Loading {cwd === "" ? "/" : cwd}…
               </p>
@@ -615,9 +638,9 @@ export function RemoteBrowser({
                   Retry
                 </Button>
               </div>
-            ) : entries !== null && entries.length === 0 ? (
+            ) : currentEntries !== null && currentEntries.length === 0 ? (
               <p className="px-2 py-6 text-center text-sm text-muted-foreground">Empty directory</p>
-            ) : entries !== null && listingRows.length === 0 ? (
+            ) : currentEntries !== null && listingRows.length === 0 ? (
               <p className="px-2 py-6 text-center text-sm text-muted-foreground">
                 No matches for "{filter}"
               </p>
