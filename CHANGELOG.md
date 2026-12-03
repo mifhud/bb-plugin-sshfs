@@ -1,4 +1,15 @@
 # Changelog
+- **UI polish across the plugin**: the mounts panel, browser, editor, terminal,
+  and dialogs now share the same compact surfaces, spacing, and empty/loading
+  states. Mount cards show a status badge and a labeled **Connect**/**Disconnect**
+  action; the browser hides the size and modified columns with container queries
+  instead of viewport breakpoints (so narrow panels stay readable) and shows a
+  live filter match count; the editor toolbar shows an explicit
+  **Unsaved**/**Saving**/**Save failed** pill; config and import errors render as
+  inline alerts; and the panel footer is a collapsible **Secrets & CLI** section.
+  The filter is labeled **Filter this folder**, and the browser's refresh action
+  is now a reload icon with a **Reload** tooltip.
+  The mounts panel now clamps to 208–512px so its toolbar and cards never crush.
 - **Filter matches inside expanded folders**: the name filter now keeps an
   expanded ancestor visible when a matching file or folder lives inside it.
   Previously every row had to match on its own, so expanding `apps` and

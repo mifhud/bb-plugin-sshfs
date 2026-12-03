@@ -26,7 +26,7 @@ export function EditorToolbar({
   onRefresh,
 }: EditorToolbarProps) {
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 bg-muted px-4">
+    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/70 bg-muted/40 px-3">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <FileGlyph
           path={path}
@@ -41,7 +41,7 @@ export function EditorToolbar({
           <RotateIcon className={cn(isRefreshing && "animate-spin")} />
         </ToolbarButton>
       </div>
-      <SaveDot indicator={indicator} />
+      <SaveStatus indicator={indicator} />
       <ToolbarButton
         label={indicator === "saving" ? "Saving..." : "Save"}
         onClick={onSave}
@@ -53,7 +53,7 @@ export function EditorToolbar({
   );
 }
 
-function SaveDot({ indicator }: { indicator: SaveIndicator }) {
+function SaveStatus({ indicator }: { indicator: SaveIndicator }) {
   if (indicator === "clean") {
     return <span className="size-4 shrink-0" aria-hidden />;
   }
@@ -63,21 +63,29 @@ function SaveDot({ indicator }: { indicator: SaveIndicator }) {
       : indicator === "error"
         ? "Could not save — unsaved changes"
         : "Unsaved changes";
+  const shortLabel =
+    indicator === "saving" ? "Saving…" : indicator === "error" ? "Save failed" : "Unsaved";
   return (
     <span
-      className="flex size-4 shrink-0 items-center justify-center"
+      className={cn(
+        "flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none",
+        indicator === "saving" && "border-border/70 bg-background/60 text-muted-foreground",
+        indicator === "dirty" && "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+        indicator === "error" && "border-destructive/30 bg-destructive/10 text-destructive",
+      )}
       title={label}
       role="status"
       aria-label={label}
     >
       <span
         className={cn(
-          "size-2 rounded-full transition-colors",
-          indicator === "saving" && "animate-pulse bg-foreground",
-          indicator === "dirty" && "bg-foreground",
-          indicator === "error" && "bg-destructive",
+          "size-1.5 rounded-full",
+          indicator === "saving" && "animate-pulse bg-current",
+          indicator === "dirty" && "bg-current",
+          indicator === "error" && "bg-current",
         )}
       />
+      {shortLabel}
     </span>
   );
 }

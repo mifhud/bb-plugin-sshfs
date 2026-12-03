@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { RemoteBrowser } from "./remote-browser";
 import { ConfigDialog, type PasswordAction } from "./config-dialog";
 import { ConfirmDialog } from "./confirm-dialog";
+import { EmptyState, LoadingState } from "./empty-state";
 import { ImportDialog } from "./import-dialog";
 import type { ConnectionEntry } from "../lib/connection-file";
 import { buildTmuxChatPrompt, tmuxSessionNameForHost } from "../lib/tmux";
@@ -79,7 +80,9 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   const [confirmDelete, setConfirmDelete] = useState<ConfigView | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => loadBoolean("panelOpen", true));
-  const [panelWidth, setPanelWidth] = useState(() => loadNumber("panelWidth", 288));
+  const [panelWidth, setPanelWidth] = useState(() =>
+    Math.min(512, Math.max(208, loadNumber("panelWidth", 288))),
+  );
   const [rememberSeconds, setRememberSeconds] = useState(600);
   const [enableTmux, setEnableTmux] = useState(false);
   const autoReconnectAttempts = useRef(new Set<string>());
@@ -302,7 +305,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     const startX = event.clientX;
     const startWidth = panelWidth;
     const onMove = (move: PointerEvent) => {
-      setPanelWidth(Math.min(512, Math.max(176, startWidth + move.clientX - startX)));
+      setPanelWidth(Math.min(512, Math.max(208, startWidth + move.clientX - startX)));
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -426,8 +429,6 @@ export function SshFsPage({ subPath }: { subPath: string }) {
     await reload();
   };
 
-
-
   return (
     <div className="flex h-full min-h-0">
       {/* Mount list (collapsible + resizable) */}
@@ -435,15 +436,20 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         <>
           <aside
             style={{ width: panelWidth }}
-            className="flex shrink-0 flex-col border-r border-border bg-card"
+            className="flex shrink-0 flex-col border-r border-border/70 bg-card"
           >
-        <div className="flex items-center justify-between border-b border-border px-3 py-2">
-          <h2 className="text-sm font-medium">Mounts</h2>
-          <span className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1 border-b border-border/70 px-2.5 py-2">
+          <h2 className="mr-auto flex items-center gap-1.5 text-sm font-medium">
+            Mounts
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+              {configs?.length ?? 0}
+            </span>
+          </h2>
+          <div className="flex items-center gap-0.5">
             <Button
               variant="ghost"
               size="icon"
-              className="size-7"
+              className="size-6 text-muted-foreground hover:text-foreground"
               aria-label="Add config"
               title="Add config"
               onClick={() => setConfigDialog({ mode: "add" })}
@@ -453,7 +459,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             <Button
               variant="ghost"
               size="icon"
-              className="size-7"
+              className="size-6 text-muted-foreground hover:text-foreground"
               aria-label="Export configs"
               title="Export configs as JSON"
               onClick={() => void exportConfigs()}
@@ -463,7 +469,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             <Button
               variant="ghost"
               size="icon"
-              className="size-7"
+              className="size-6 text-muted-foreground hover:text-foreground"
               aria-label="Import configs"
               title="Import configs from JSON"
               onClick={() => setImportOpen(true)}
@@ -473,74 +479,101 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             <Button
               variant="ghost"
               size="icon"
-              className="size-7"
+              className="size-6 text-muted-foreground hover:text-foreground"
               aria-label="Hide mounts panel"
               title="Hide mounts panel"
               onClick={() => setPanelOpen(false)}
             >
-              <Icon name="PanelLeft" className="size-3.5 text-muted-foreground" />
+              <Icon name="PanelLeft" className="size-3.5" />
             </Button>
-          </span>
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {error !== null ? (
-            <p className="px-2 py-4 text-center text-sm text-destructive">{error}</p>
+            <EmptyState
+              icon="Terminal"
+              title="Could not load configs"
+              description={error}
+              className="min-h-40 p-4"
+            />
           ) : configs === null ? (
-            <p className="px-2 py-4 text-center text-sm text-muted-foreground">Loading configs…</p>
+            <LoadingState label="Loading configs…" className="py-6" />
           ) : configs.length === 0 ? (
-            <div className="space-y-3 px-2 py-6 text-center">
-              <Icon name="Terminal" className="mx-auto size-6 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">
-                No SSH FS configs yet. Add one to mount a remote directory.
-              </p>
-              <Button size="sm" onClick={() => setConfigDialog({ mode: "add" })}>
-                Add config
-              </Button>
-            </div>
+            <EmptyState
+              icon="Terminal"
+              title="No SSH FS configs yet"
+              description="Add one to mount a remote directory over SSH."
+              action={
+                <Button size="sm" onClick={() => setConfigDialog({ mode: "add" })}>
+                  Add config
+                </Button>
+              }
+              className="min-h-48 p-4"
+            />
           ) : (
-            <ul className="space-y-1">
+            <ul className="space-y-1.5">
               {configs.map((config) => {
                 const active = selected === config.name;
                 const sessions = tmuxSessions[config.name] ?? [];
                 const busy = busyName === config.name;
                 return (
-                  <li
-                    key={config.name}
-                    className={cn("group rounded-md px-2 py-2", active && "bg-accent/50")}
-                  >
+                  <li key={config.name}>
                     <div
                       className={cn(
-                        "rounded-md border border-input bg-background p-2",
-                        active && "border-border",
+                        "group rounded-lg border bg-card p-2.5 transition-colors",
+                        active
+                          ? "border-primary/50 bg-accent/30 shadow-sm"
+                          : "border-border/70 hover:border-border hover:bg-muted/30",
                       )}
                     >
                       <button
                         type="button"
-                        className="flex w-full items-center gap-2 text-left"
+                        className="flex w-full items-start gap-2.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                         onClick={() => select(config.name)}
                       >
                         <span
                           className={cn(
-                            "size-2 shrink-0 rounded-full",
+                            "mt-1.5 size-2 shrink-0 rounded-full",
                             config.connected ? "bg-emerald-500" : "bg-muted-foreground/40",
                           )}
                           title={config.connected ? "Connected" : "Disconnected"}
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{config.name}</span>
-                          <span className="block truncate font-mono text-xs text-muted-foreground">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-sm font-medium">{config.name}</span>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
+                                config.connected
+                                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                  : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {busy
+                                ? config.connected
+                                  ? "Disconnecting"
+                                  : "Connecting"
+                                : config.connected
+                                  ? "Connected"
+                                  : "Offline"}
+                            </span>
+                          </span>
+                          <span
+                            className="mt-1 block truncate font-mono text-[11px] text-muted-foreground"
+                            title={`${config.host}:${config.port ?? 22}${config.root}`}
+                          >
                             {config.host}
                             {config.port === undefined || config.port === 22 ? "" : `:${config.port}`}
-                            {" :"}
+                            <span className="px-1 text-muted-foreground/40">·</span>
                             {config.root}
                           </span>
                         </span>
                       </button>
-                      <div className="mt-1.5 flex items-center gap-1">
+                      <div className="mt-2 flex items-center gap-1">
                         <Button
                           variant={config.connected ? "outline" : "default"}
-                          size="icon"
-                          className="size-7 shrink-0"
+                          size="sm"
+                          className="h-7 min-w-0 flex-1 gap-1.5 px-2 text-xs"
                           disabled={busy}
                           aria-label={config.connected ? "Disconnect" : "Connect"}
                           title={
@@ -561,11 +594,20 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                             name={busy ? "Spinner" : config.connected ? "LinkOff" : "Link"}
                             className={cn("size-3.5", busy && "animate-spin")}
                           />
+                          <span className="truncate">
+                            {busy
+                              ? config.connected
+                                ? "Disconnecting…"
+                                : "Connecting…"
+                              : config.connected
+                                ? "Disconnect"
+                                : "Connect"}
+                          </span>
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7"
+                          className="size-7 text-muted-foreground hover:text-foreground"
                           disabled={testingName === config.name}
                           aria-label={`Test ${config.name}`}
                           title={`Test connection to ${config.name}`}
@@ -574,7 +616,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           <Icon
                             name="Plug02"
                             className={cn(
-                              "size-3.5 text-muted-foreground",
+                              "size-3.5",
                               testingName === config.name && "animate-pulse text-foreground",
                             )}
                           />
@@ -582,12 +624,12 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7"
+                          className="size-7 text-muted-foreground hover:text-foreground"
                           aria-label={`Edit ${config.name}`}
                           title={`Edit ${config.name}`}
                           onClick={() => setConfigDialog({ mode: "edit", config })}
                         >
-                          <Icon name="EditFile" className="size-3.5 text-muted-foreground" />
+                          <Icon name="EditFile" className="size-3.5" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -600,21 +642,22 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                           <Icon name="Trash2" className="size-3.5" />
                         </Button>
                       </div>
-                      {config.connected && enableTmux && (
-                        <div className="mt-2">
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs text-muted-foreground">Tmux sessions</span>
-                              <span className="flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-xs">
-                                <span className="font-medium">{sessions.length}</span>
-                                <span className="text-muted-foreground">active</span>
+                      {config.connected && enableTmux ? (
+                        <div className="mt-2 border-t border-border/60 pt-2">
+                          <div className="mb-1.5 flex items-center justify-between gap-1">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-[11px] font-medium text-muted-foreground">
+                                Tmux sessions
+                              </span>
+                              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                                {sessions.length}
                               </span>
                             </div>
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-0.5">
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="size-7"
+                                className="size-6 text-muted-foreground hover:text-foreground"
                                 aria-label={`New tmux session for ${config.name}`}
                                 title={`New tmux session for ${config.name}`}
                                 onClick={() =>
@@ -626,7 +669,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="size-7 text-muted-foreground hover:text-foreground"
+                                className="size-6 text-muted-foreground hover:text-foreground"
                                 aria-label={
                                   tmuxExpanded[config.name]
                                     ? `Collapse tmux sessions for ${config.name}`
@@ -649,63 +692,63 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                               </Button>
                             </div>
                           </div>
-                          {tmuxExpanded[config.name] && (
-                            <>
-                              {sessions.length === 0 ? (
-                                <p className="text-muted-foreground text-xs">No tmux sessions</p>
-                              ) : (
-                                <ul className="space-y-1">
-                                  {sessions.map((session) => (
-                                    <li
-                                      key={session.name}
-                                      className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-accent/50"
+                          {tmuxExpanded[config.name] ? (
+                            sessions.length === 0 ? (
+                              <p className="rounded-md bg-muted/30 px-2 py-1.5 text-[11px] text-muted-foreground">
+                                No tmux sessions
+                              </p>
+                            ) : (
+                              <ul className="space-y-0.5">
+                                {sessions.map((session) => (
+                                  <li
+                                    key={session.name}
+                                    className="flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-accent/40"
+                                  >
+                                    <button
+                                      type="button"
+                                      className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                      onClick={() => void openTmuxPanel(config.name, session.name)}
                                     >
-                                      <button
-                                        type="button"
-                                        className="flex items-center gap-2 text-left w-full min-w-0"
-                                        onClick={() => void openTmuxPanel(config.name, session.name)}
-                                      >
-                                        <span className="truncate text-xs">{session.name}</span>
-                                        <span className="text-xs text-muted-foreground">
-                                          {session.windows} window{session.windows === 1 ? "" : "s"}
+                                      <span className="truncate text-xs">{session.name}</span>
+                                      <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                                        {session.windows}w
+                                      </span>
+                                      {session.attached ? (
+                                        <span className="shrink-0 rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] leading-none text-emerald-600 dark:text-emerald-400">
+                                          attached
                                         </span>
-                                        {session.attached && (
-                                          <span className="text-xs bg-emerald-500/10 text-emerald-700 rounded px-1">
-                                            attached
-                                          </span>
-                                        )}
-                                      </button>
-                                      {session.ssh && (
-                                        <Button
-                                          variant="ghost"
-                                          size="icon"
-                                          className="size-6 text-muted-foreground hover:text-foreground"
-                                          disabled={chatBusy === `${config.name}:${session.name}`}
-                                          aria-label={`Chat about ${config.name} via tmux session "${session.name}"`}
-                                          title="Chat in a new BB thread through this tmux session"
-                                          onClick={() => void startTmuxChat(config, session)}
-                                        >
-                                          <Icon name="MessageSquarePlus" className="size-3" />
-                                        </Button>
-                                      )}
+                                      ) : null}
+                                    </button>
+                                    {session.ssh ? (
                                       <Button
                                         variant="ghost"
                                         size="icon"
-                                        className="size-6 text-muted-foreground hover:text-destructive"
-                                        aria-label={`Delete tmux session "${session.name}"`}
-                                        title={`Delete tmux session "${session.name}"`}
-                                        onClick={() => setTmuxDelete({ mount: config.name, session: session.name })}
+                                        className="size-6 text-muted-foreground hover:text-foreground"
+                                        disabled={chatBusy === `${config.name}:${session.name}`}
+                                        aria-label={`Chat about ${config.name} via tmux session "${session.name}"`}
+                                        title="Chat in a new BB thread through this tmux session"
+                                        onClick={() => void startTmuxChat(config, session)}
                                       >
-                                        <Icon name="Trash2" className="size-3" />
+                                        <Icon name="MessageSquarePlus" className="size-3" />
                                       </Button>
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </>
-                          )}
+                                    ) : null}
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="size-6 text-muted-foreground hover:text-destructive"
+                                      aria-label={`Delete tmux session "${session.name}"`}
+                                      title={`Delete tmux session "${session.name}"`}
+                                      onClick={() => setTmuxDelete({ mount: config.name, session: session.name })}
+                                    >
+                                      <Icon name="Trash2" className="size-3" />
+                                    </Button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )
+                          ) : null}
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   </li>
                 );
@@ -713,13 +756,21 @@ export function SshFsPage({ subPath }: { subPath: string }) {
             </ul>
           )}
         </div>
-        <p className="border-t border-border px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-          Passwords are stored server-side. Set one from the config dialog or
-          the CLI:{" "}
-          <code className="font-mono">
-            bb plugin config sshfs set secrets &#39;&#123;"name":&#123;"password":"…"&#125;&#125;&#39;
-          </code>
-        </p>
+        <details className="group border-t border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <span className="font-medium text-foreground/80">Secrets &amp; CLI</span>
+            <Icon
+              name="ChevronDown"
+              className="ml-auto size-3 shrink-0 transition-transform group-open:rotate-180"
+            />
+          </summary>
+          <div className="mt-2 space-y-1.5 leading-relaxed">
+            <p>Passwords are stored server-side. Set one from the config dialog or the CLI:</p>
+            <code className="block overflow-x-auto rounded bg-muted px-2 py-1 font-mono text-[10px]">
+              bb plugin config sshfs set secrets &#39;&#123;"name":&#123;"password":"…"&#125;&#125;&#39;
+            </code>
+          </div>
+        </details>
           </aside>
           <div
             role="separator"
@@ -751,7 +802,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         ) : null}
         {connectedTabs.length > 0 ? (
           <div
-            className="flex items-center gap-1 overflow-x-auto border-b border-border bg-muted/40 px-2 pt-1.5"
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 bg-muted/30 px-2 pt-1.5"
             role="tablist"
             aria-label="Connected mounts"
           >
@@ -766,14 +817,14 @@ export function SshFsPage({ subPath }: { subPath: string }) {
                   onClick={() => select(config.name)}
                   title={`${config.host} :${config.root}`}
                   className={cn(
-                    "flex h-8 shrink-0 items-center gap-2 rounded-t-md border border-b-0 px-3 text-xs",
+                    "flex h-8 shrink-0 items-center gap-2 rounded-t-md border border-b-0 px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                     active
-                      ? "border-border bg-card text-foreground"
+                      ? "border-border/80 bg-card text-foreground"
                       : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                   )}
                 >
                   <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-                  <span className="max-w-44 truncate">{config.name}</span>
+                  <span className="max-w-40 truncate">{config.name}</span>
                 </button>
               );
             })}
@@ -781,18 +832,18 @@ export function SshFsPage({ subPath }: { subPath: string }) {
         ) : null}
         <div className="min-h-0 flex-1">
           {selectedConfig === null || !selectedConfig.connected ? (
-            <div className="flex h-full items-center justify-center p-6">
-              <div className="w-full max-w-sm space-y-2 rounded-lg border border-dashed border-border p-6 text-center">
-                <Icon name="FolderOpen" className="mx-auto size-6 text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">
-                  {selectedConfig === null
-                    ? `Pick a mount on the left to browse its files${
-                        subPath === "" ? "" : ` (subPath: ${subPath})`
-                      }.`
-                    : `${selectedConfig.name} is not connected. Connect it from the mounts list to browse its files.`}
-                </p>
-              </div>
-            </div>
+            <EmptyState
+              icon="FolderOpen"
+              title={selectedConfig === null ? "No mount selected" : "Mount not connected"}
+              description={
+                selectedConfig === null
+                  ? `Pick a mount on the left to browse its files${
+                      subPath === "" ? "" : ` (subPath: ${subPath})`
+                    }.`
+                  : `${selectedConfig.name} is not connected. Connect it from the mounts list to browse its files.`
+              }
+              className="h-full"
+            />
           ) : (
             <RemoteBrowser
               // Remount on connect/disconnect so the tree starts fresh from
@@ -911,7 +962,7 @@ function TmuxCreateDialog({
             session name used by terminal tabs and the sidebar list.
           </DialogDescription>
         </DialogHeader>
-        <div className="py-2">
+        <div className="space-y-1.5 py-1">
           <Label htmlFor="tmux-session-name">Session name</Label>
           <Input
             id="tmux-session-name"
@@ -921,16 +972,25 @@ function TmuxCreateDialog({
               if (event.key === "Enter") submit();
             }}
             placeholder="tmux session name"
-            className="mt-1"
             autoFocus
           />
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Used by terminal tabs and the sessions list on the mounts panel.
+          </p>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button onClick={submit} disabled={busy || name.trim() === ""}>
-            {busy ? "Creating…" : "Create"}
+            {busy ? (
+              <>
+                <Icon name="Spinner" className="size-3.5 animate-spin" />
+                Creating…
+              </>
+            ) : (
+              "Create"
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -21,6 +21,7 @@ import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { clearDirtyDraft, getDirtyDraft } from "./draft-store";
+import { EmptyState, LoadingState } from "./empty-state";
 import { errorMessage, formatBytes, formatMtime, joinRel, parentRel, parsePathInput, segmentsRel } from "./utils";
 
 function EntryIcon({ kind, className }: { kind: FsEntry["kind"]; className?: string }) {
@@ -479,6 +480,7 @@ export function RemoteBrowser({
   };
 
   const listingRows: ReactNode[] = [];
+  let visibleMatchCount = 0;
   const buildRows = (dirEntries: FsEntry[], dirPath: string, depth: number) => {
     const visible =
       filterQuery === ""
@@ -504,16 +506,20 @@ export function RemoteBrowser({
       const isDir = entry.kind === "dir";
       const isOpen = isDir && expanded.has(path);
       const child = children[path];
+      if (filterQuery !== "" && matchesFilter(entry)) visibleMatchCount += 1;
       listingRows.push(
         <li
           key={path}
-          className="group flex items-center gap-2 py-2 pr-3"
-          style={{ paddingLeft: 12 + depth * 16 }}
+          className={cn(
+            "group flex items-center gap-2 py-1.5 pr-2 transition-colors hover:bg-accent/40",
+            depth === 0 && "rounded-md",
+          )}
+          style={{ paddingLeft: 8 + depth * 14 }}
         >
           {isDir ? (
             <button
               type="button"
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               aria-label={isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`}
               title={isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`}
               onClick={() => toggleExpand(path)}
@@ -528,7 +534,7 @@ export function RemoteBrowser({
           )}
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             onClick={() => {
               if (isDir) navigate(path);
               else openFile(path, entry.name);
@@ -542,39 +548,41 @@ export function RemoteBrowser({
             <EntryIcon kind={entry.kind} />
             <span className="truncate">{entry.name}</span>
           </button>
-          <span className="hidden w-20 shrink-0 text-right font-mono text-xs text-muted-foreground sm:block">
+          <span className="hidden w-20 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted-foreground @sm:block">
             {isDir ? "" : formatBytes(entry.size)}
           </span>
-          <span className="hidden w-24 shrink-0 text-right text-xs text-muted-foreground md:block">
+          <span className="hidden w-24 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground @lg:block">
             {formatMtime(entry.mtimeMs)}
           </span>
-          {depth === 0 ? (
-            <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                aria-label="Rename"
-                title={`Rename ${entry.name}`}
-                onClick={() => {
-                  setDialogError(null);
-                  setDialog({ kind: "rename", entry, path });
-                }}
-              >
-                <Icon name="EditFile" className="size-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 text-muted-foreground hover:text-destructive"
-                aria-label="Delete"
-                title={`Delete ${entry.name}`}
-                onClick={() => setConfirmDelete({ entry, path })}
-              >
-                <Icon name="Trash2" className="size-3.5" />
-              </Button>
-            </div>
-          ) : null}
+          <div className="flex w-14 shrink-0 items-center justify-end gap-0.5">
+            {depth === 0 ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-6 text-muted-foreground/70 hover:text-foreground"
+                  aria-label={`Rename "${entry.name}"`}
+                  title={`Rename ${entry.name}`}
+                  onClick={() => {
+                    setDialogError(null);
+                    setDialog({ kind: "rename", entry, path });
+                  }}
+                >
+                  <Icon name="EditFile" className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-6 text-muted-foreground/70 hover:text-destructive"
+                  aria-label={`Delete "${entry.name}"`}
+                  title={`Delete ${entry.name}`}
+                  onClick={() => setConfirmDelete({ entry, path })}
+                >
+                  <Icon name="Trash2" className="size-3.5" />
+                </Button>
+              </>
+            ) : null}
+          </div>
         </li>,
       );
       if (!isOpen) continue;
@@ -582,9 +590,10 @@ export function RemoteBrowser({
         listingRows.push(
           <li
             key={`${path}:loading`}
-            className="py-2 pr-3 text-xs text-muted-foreground"
-            style={{ paddingLeft: 12 + (depth + 1) * 16 }}
+            className="flex items-center gap-1.5 py-2 pr-3 text-xs text-muted-foreground"
+            style={{ paddingLeft: 8 + (depth + 1) * 14 }}
           >
+            <Icon name="Spinner" className="size-3 animate-spin" />
             Loading {path}…
           </li>,
         );
@@ -593,7 +602,7 @@ export function RemoteBrowser({
           <li
             key={`${path}:error`}
             className="py-2 pr-3 text-xs text-destructive"
-            style={{ paddingLeft: 12 + (depth + 1) * 16 }}
+            style={{ paddingLeft: 8 + (depth + 1) * 14 }}
           >
             {child.error}
           </li>,
@@ -602,8 +611,8 @@ export function RemoteBrowser({
         listingRows.push(
           <li
             key={`${path}:empty`}
-            className="py-2 pr-3 text-xs text-muted-foreground"
-            style={{ paddingLeft: 12 + (depth + 1) * 16 }}
+            className="py-2 pr-3 text-xs italic text-muted-foreground"
+            style={{ paddingLeft: 8 + (depth + 1) * 14 }}
           >
             Empty
           </li>,
@@ -616,10 +625,10 @@ export function RemoteBrowser({
   if (currentEntries !== null) buildRows(currentEntries, cwd, 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container flex h-full min-h-0 flex-col bg-background">
       {/* Explorer-style address bar: crumbs by default, edits in place on
           click. The filter/refresh tools sit on their own row below. */}
-      <div className="border-b border-border">
+      <div className="border-b border-border/70 bg-card/30">
         <form className="flex items-center gap-1.5 px-3 py-1.5" onSubmit={submitPath}>
           {pathEditing ? (
             <>
@@ -655,7 +664,7 @@ export function RemoteBrowser({
             </>
           ) : (
             <div
-              className="flex h-7 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-md border border-input/70 px-1 hover:border-input"
+              className="flex h-7 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-md border border-input/80 bg-background/60 px-1 transition-colors hover:border-input hover:bg-background"
               onClick={startEditingPath}
               title="Click to type a path"
             >
@@ -671,7 +680,7 @@ export function RemoteBrowser({
                 aria-label="Mount root"
               >
                 <Icon name="Terminal" className="mr-1 size-3.5" />
-                {mount}
+                <span className="max-w-24 truncate">{mount}</span>
               </Button>
               {crumbs.map((segment, index) => {
                 const path = crumbs.slice(0, index + 1).join("/");
@@ -715,7 +724,7 @@ export function RemoteBrowser({
             <Input
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              placeholder="Filter files and folders…"
+              placeholder="Filter this folder"
               aria-label="Filter by name"
               className="h-7 pr-7 text-xs"
             />
@@ -731,8 +740,23 @@ export function RemoteBrowser({
               </button>
             )}
           </div>
-          <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh" title="Refresh" onClick={invalidate}>
-            <Icon name="ArrowReloadHorizontal" className="size-3.5" />
+          {filterQuery === "" ? null : (
+            <span
+              className="shrink-0 text-[11px] tabular-nums text-muted-foreground"
+              aria-live="polite"
+            >
+              {visibleMatchCount} {visibleMatchCount === 1 ? "match" : "matches"}
+            </span>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground hover:text-foreground"
+            aria-label="Reload"
+            title="Reload"
+            onClick={invalidate}
+          >
+            <Icon name="RotateCcw" className="size-3.5" />
           </Button>
         </div>
       </div>
@@ -747,36 +771,49 @@ export function RemoteBrowser({
             onContextMenuCapture={() => setContextEntry(null)}
           >
             {loading && currentEntries === null ? (
-              <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-                Loading {cwd === "" ? "/" : cwd}…
-              </p>
+              <LoadingState label={`Loading ${cwd === "" ? "/" : cwd}…`} />
             ) : error !== null ? (
-              <div className="space-y-2 px-2 py-6 text-center">
-                <p className="text-sm text-destructive">{error}</p>
-                <Button variant="outline" size="sm" onClick={() => void load(cwd, true)}>
-                  Retry
-                </Button>
-              </div>
+              <EmptyState
+                icon="FolderOpen"
+                title="Could not load this folder"
+                description={error}
+                action={
+                  <Button variant="outline" size="sm" onClick={() => void load(cwd, true)}>
+                    Retry
+                  </Button>
+                }
+              />
             ) : currentEntries !== null && currentEntries.length === 0 ? (
-              <p className="px-2 py-6 text-center text-sm text-muted-foreground">Empty directory</p>
+              <EmptyState
+                icon="FolderOpen"
+                title="Empty directory"
+                description="This folder has no files or folders."
+              />
             ) : currentEntries !== null && listingRows.length === 0 ? (
-              <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-                No matches for "{filter}"
-              </p>
+              <EmptyState
+                icon="FolderOpen"
+                title={`No matches for "${filter}"`}
+                description="Try a different name, or reset the filter to see everything again."
+                action={
+                  <Button variant="outline" size="sm" onClick={() => setFilter("")}>
+                    Reset filter
+                  </Button>
+                }
+              />
             ) : (
               <>
-                <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-                  <li className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/80 bg-card">
+                  <li className="flex items-center gap-2 border-b border-border/60 bg-muted/40 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
                     <span className="size-6 shrink-0" />
                     {(["name", "size", "mtimeMs"] as const).map((key) => (
                       <button
                         key={key}
                         type="button"
                         className={cn(
-                          "font-medium hover:text-foreground",
+                          "rounded-sm font-medium transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                           key === "name" && "flex min-w-0 flex-1 items-center gap-1 text-left",
-                          key === "size" && "hidden w-20 shrink-0 text-right sm:block",
-                          key === "mtimeMs" && "hidden w-24 shrink-0 text-right md:block",
+                          key === "size" && "hidden w-20 shrink-0 text-right @sm:block",
+                          key === "mtimeMs" && "hidden w-24 shrink-0 text-right @lg:block",
                           sortKey === key && "text-foreground",
                         )}
                         onClick={() => toggleSort(key)}
@@ -786,11 +823,12 @@ export function RemoteBrowser({
                         {sortKey === key ? (sortDir === "asc" ? " ↑" : " ↓") : null}
                       </button>
                     ))}
+                    <span className="w-14 shrink-0" aria-hidden />
                   </li>
                   {listingRows}
                 </ul>
                 {truncated ? (
-                  <p className="mt-2 text-center text-xs text-muted-foreground">
+                  <p className="mt-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-center text-[11px] text-muted-foreground">
                     List truncated (2000 entries shown)
                   </p>
                 ) : null}

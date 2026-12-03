@@ -8,9 +8,9 @@ import { experimental_useCodeTheme, useRpc } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../server";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
 import { ConfirmDialog } from "./confirm-dialog";
 import { RemoteCodeEditor } from "./code-editor";
+import { EmptyState, LoadingState } from "./empty-state";
 import { EditorToolbar, type SaveIndicator } from "./editor-toolbar";
 import { clearDirtyDraft, getDirtyDraft, setDirtyDraft } from "./draft-store";
 import { errorMessage, formatBytes, parseMountPath } from "./utils";
@@ -69,18 +69,19 @@ export function RemoteFileEditor({
 
   if (target === null) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="w-full max-w-sm space-y-2 rounded-lg border border-dashed border-border p-6 text-center">
-          <Icon name="EditFile" className="mx-auto size-6 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">
-            Open a remote file from the SSH FS browser (or from{" "}
-            <code>/plugins/sshfs/mounts</code>) to edit it here.
-          </p>
-          {subPath === "" ? null : (
-            <p className="font-mono text-xs text-muted-foreground">{subPath}</p>
-          )}
-        </div>
-      </div>
+      <EmptyState
+        className="h-full"
+        icon="EditFile"
+        title="No file selected"
+        description={
+          <>
+            Open a remote file from the SSH FS browser to edit it here.
+            {subPath === "" ? null : (
+              <span className="mt-2 block truncate font-mono text-[11px]">{subPath}</span>
+            )}
+          </>
+        }
+      />
     );
   }
 
@@ -148,24 +149,26 @@ export function RemoteFileEditor({
 
       {/* Body */}
       {state === "loading" ? (
-        <p className="p-6 text-center text-sm text-muted-foreground">Loading {target.path}…</p>
+        <LoadingState label={`Loading ${target.path}…`} className="flex-1" />
       ) : state === "error" ? (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6">
-          <p className="max-w-md text-center text-sm text-destructive">{error}</p>
-          <Button variant="outline" size="sm" onClick={() => void load()}>
-            Retry
-          </Button>
-        </div>
+        <EmptyState
+          className="h-full"
+          icon="FileWarning"
+          title="Could not open this file"
+          description={error}
+          action={
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              Retry
+            </Button>
+          }
+        />
       ) : file === null ? null : file.isBinary ? (
-        <div className="flex h-full items-center justify-center p-6">
-          <div className="w-full max-w-sm space-y-2 rounded-lg border border-dashed border-border p-6 text-center">
-            <Icon name="FileAttachment" className="mx-auto size-6 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              {target.path} is a binary file ({formatBytes(file.size)}) and cannot
-              be edited here. Use the SSH FS CLI or a remote shell instead.
-            </p>
-          </div>
-        </div>
+        <EmptyState
+          className="h-full"
+          icon="FileAttachment"
+          title={`${target.path} is a binary file`}
+          description={`This file is ${formatBytes(file.size)} and cannot be edited here. Use the SSH FS CLI or a remote shell instead.`}
+        />
       ) : editable ? (
         <div className="relative min-h-0 flex-1">
           <RemoteCodeEditor

@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import type { rpcContract } from "../server";
 import { SSHF_TERMINAL_DATA } from "../contract";
 import { errorMessage, parseMountPath } from "./utils";
+import { EmptyState } from "./empty-state";
 import "@xterm/xterm/css/xterm.css";
 
 /**
@@ -185,13 +186,18 @@ export function SshTerminal({ params }: { params: unknown }) {
 
   if (openError !== null) {
     return (
-      <div className="flex h-full w-full items-center justify-center text-sm text-destructive">
-        {openError}
-      </div>
+      <EmptyState
+        className="h-full"
+        icon="Terminal"
+        title="Could not open terminal"
+        description={openError}
+      />
     );
   }
 
   return (
-    <div ref={containerRef} className="h-full w-full" data-sshfs-terminal="container" />
+    <div className="h-full w-full bg-black">
+      <div ref={containerRef} className="h-full w-full" data-sshfs-terminal="container" />
+    </div>
   );
 }

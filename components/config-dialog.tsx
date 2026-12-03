@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ConfigView, SshFsConfig } from "../contract";
@@ -104,7 +105,7 @@ export function ConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="w-full max-w-md">
+      <DialogContent className="max-h-[85vh] w-full max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{initial === null ? "Add SSH FS config" : `Edit ${initial.name}`}</DialogTitle>
           <DialogDescription>
@@ -112,116 +113,159 @@ export function ConfigDialog({
             relative to the root below.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="cfg-name">Name</Label>
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-2.5">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              Connection
+            </p>
+            <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="cfg-name">Name</Label>
+                <Input
+                  id="cfg-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="prod"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="cfg-port">Port</Label>
+                <Input
+                  id="cfg-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  onChange={(event) => setPort(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cfg-host">Host</Label>
               <Input
-                id="cfg-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="prod"
+                id="cfg-host"
+                value={host}
+                onChange={(event) => setHost(event.target.value)}
+                placeholder="10.0.0.5 or my-server.local"
                 autoComplete="off"
               />
             </div>
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="cfg-port">Port</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="cfg-user">User</Label>
               <Input
-                id="cfg-port"
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(event) => setPort(event.target.value)}
+                id="cfg-user"
+                value={user}
+                onChange={(event) => setUser(event.target.value)}
+                placeholder="deploy"
+                autoComplete="off"
               />
             </div>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cfg-host">Host</Label>
-            <Input
-              id="cfg-host"
-              value={host}
-              onChange={(event) => setHost(event.target.value)}
-              placeholder="10.0.0.5 or my-server.local"
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cfg-user">User</Label>
-            <Input
-              id="cfg-user"
-              value={user}
-              onChange={(event) => setUser(event.target.value)}
-              placeholder="deploy"
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cfg-key">Key path</Label>
-            <Input
-              id="cfg-key"
-              value={keyPath}
-              onChange={(event) => setKeyPath(event.target.value)}
-              placeholder="~/.ssh/id_ed25519 (optional)"
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cfg-root">Root (mounted directory)</Label>
-            <Input
-              id="cfg-root"
-              value={root}
-              onChange={(event) => setRoot(event.target.value)}
-              placeholder="/srv/app or ~/code"
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="cfg-password">Password</Label>
-              {hasSavedPassword ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-1.5 text-xs text-muted-foreground"
-                  onClick={() => {
-                    setClearPassword(true);
-                    setPassword("");
-                  }}
-                >
-                  Clear saved password
-                </Button>
-              ) : null}
-            </div>
-            <Input
-              id="cfg-password"
-              type="password"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setClearPassword(false);
-              }}
-              placeholder={
-                hasSavedPassword
-                  ? "Password saved — leave blank to keep it"
-                  : "Server password (optional)"
-              }
-              autoComplete="new-password"
-            />
-            {hasSavedPassword && clearPassword ? (
-              <p className="text-xs text-muted-foreground">
-                The saved password will be removed on save.
+
+          <div className="space-y-2.5">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              Mount
+            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="cfg-root">Root (mounted directory)</Label>
+              <Input
+                id="cfg-root"
+                value={root}
+                onChange={(event) => setRoot(event.target.value)}
+                placeholder="/srv/app or ~/code"
+                autoComplete="off"
+              />
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                File paths in the browser are relative to this directory.
               </p>
-            ) : null}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cfg-key">Key path</Label>
+              <Input
+                id="cfg-key"
+                value={keyPath}
+                onChange={(event) => setKeyPath(event.target.value)}
+                placeholder="~/.ssh/id_ed25519 (optional)"
+                autoComplete="off"
+              />
+            </div>
           </div>
-          {error === null ? null : <p className="text-sm text-destructive">{error}</p>}
+
+          <div className="space-y-2.5">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              Authentication
+            </p>
+            <div className="space-y-1.5">
+              <div className="flex min-h-5 items-center justify-between gap-2">
+                <Label htmlFor="cfg-password">Password</Label>
+                {hasSavedPassword ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-1.5 text-xs text-muted-foreground"
+                    onClick={() => {
+                      setClearPassword(true);
+                      setPassword("");
+                    }}
+                  >
+                    Clear saved password
+                  </Button>
+                ) : null}
+              </div>
+              <Input
+                id="cfg-password"
+                type="password"
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setClearPassword(false);
+                }}
+                placeholder={
+                  hasSavedPassword
+                    ? "Password saved — leave blank to keep it"
+                    : "Server password (optional)"
+                }
+                autoComplete="new-password"
+              />
+              {hasSavedPassword && clearPassword ? (
+                <p className="text-xs text-muted-foreground">
+                  The saved password will be removed on save.
+                </p>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  Stored server-side; never written to the config or browser storage.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {error === null ? null : (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive"
+            >
+              <Icon name="AlertCircle" className="mt-px size-3.5 shrink-0" />
+              <span className="min-w-0 break-words">{error}</span>
+            </div>
+          )}
+
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>
-              {initial === null ? "Add" : "Save"}
+              {saving ? (
+                <>
+                  <Icon name="Spinner" className="size-3.5 animate-spin" />
+                  Saving…
+                </>
+              ) : initial === null ? (
+                "Add"
+              ) : (
+                "Save"
+              )}
             </Button>
           </DialogFooter>
         </form>
