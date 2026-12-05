@@ -123,6 +123,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
   );
   const [rememberSeconds, setRememberSeconds] = useState(600);
   const [enableTmux, setEnableTmux] = useState(false);
+  const [confirmDeleteFiles, setConfirmDeleteFiles] = useState(true);
   const autoReconnectAttempts = useRef(new Set<string>());
   /** Mounts whose connection was lost and are being recovered automatically. */
   const recoveringMounts = useRef(new Set<string>());
@@ -285,6 +286,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
       const result = await rpc.call("settings_get", null);
       setRememberSeconds(result.sessionRememberSeconds);
       setEnableTmux(result.enableTmux);
+      setConfirmDeleteFiles(result.confirmDelete);
     } catch {
       // ignore
     }
@@ -1094,6 +1096,7 @@ export function SshFsPage({ subPath }: { subPath: string }) {
               // the remembered directory.
               key={`${selectedConfig.name}:${selectedConfig.connected}`}
               config={selectedConfig}
+              confirmDelete={confirmDeleteFiles}
               initialPath={getMountCwd(selectedConfig.name)}
               onCwdChange={(cwd) => setMountCwd(selectedConfig.name, cwd)}
             />

@@ -233,6 +233,7 @@ export const rpcContract = defineRpcContract({
     output: z.object({
       sessionRememberSeconds: z.number().int().min(0),
       enableTmux: z.boolean(),
+      confirmDelete: z.boolean(),
     }),
   },
   mounts_connect: {

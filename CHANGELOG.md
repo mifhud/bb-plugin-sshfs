@@ -1,4 +1,8 @@
 # Changelog
+- **Optional delete confirmation**: the settings menu now has **Confirm before
+  deleting files and folders** (on by default). Turn it off to delete remote
+  files and folders immediately from the browser's trash button or right-click
+  menu instead of dismissing a confirmation dialog first.
 - **Connection groups in the sidebar**: every SSH FS config now has a
   user-chosen `group` (for example `SIT` or `DEV`), set in the add/edit dialog
   or the `configs` setting. The mounts panel lists each group under a

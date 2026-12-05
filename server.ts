@@ -273,6 +273,13 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         "Show and manage local tmux sessions for connected SSH mounts in the sidebar.",
       default: false,
     },
+    confirmDelete: {
+      type: "boolean",
+      label: "Confirm before deleting files and folders",
+      description:
+        "Show a confirmation dialog before deleting remote files and folders.",
+      default: true,
+    },
   });
 
   const manager = new SftpManager({
@@ -651,6 +658,7 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       return {
         sessionRememberSeconds: values.sessionRememberSeconds ?? 600,
         enableTmux: values.enableTmux ?? false,
+        confirmDelete: values.confirmDelete !== false,
       };
     },
     mounts_connect: async ({ name }) => {

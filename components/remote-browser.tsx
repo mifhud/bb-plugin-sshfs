@@ -110,11 +110,14 @@ type BrowserDialog =
 
 export function RemoteBrowser({
   config,
+  confirmDelete = true,
   initialPath = "",
   onCwdChange,
 }: {
   /** Must be connected to browse (the page only mounts it when connected). */
   config: ConfigView;
+  /** Ask for confirmation before deleting remote files and folders. */
+  confirmDelete?: boolean;
   /** Directory to land on at mount (restored from the session store). */
   initialPath?: string;
   onCwdChange?: (cwd: string) => void;
@@ -190,7 +193,7 @@ export function RemoteBrowser({
   const [dialog, setDialog] = useState<BrowserDialog | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<{ entry: FsEntry; path: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ entry: FsEntry; path: string } | null>(null);
   /** Download target: a row, or the current folder when `entry` is null. */
   const [confirmDownload, setConfirmDownload] = useState<{ entry: FsEntry | null; path: string } | null>(null);
   /** Directory the pending file picker will upload into. */
@@ -464,9 +467,8 @@ export function RemoteBrowser({
     }
   };
 
-  const deleteEntry = async () => {
-    if (confirmDelete === null) return;
-    const { entry, path } = confirmDelete;
+  const deleteEntry = async (target: { entry: FsEntry; path: string }) => {
+    const { entry, path } = target;
     setBusy(true);
     try {
       await rpc.call("fs_delete", { mount, path });
@@ -476,8 +478,17 @@ export function RemoteBrowser({
       toast.error(errorMessage(cause));
     } finally {
       setBusy(false);
-      setConfirmDelete(null);
+      setDeleteTarget(null);
     }
+  };
+
+  /** Delete now, or open the confirmation dialog when it is enabled. */
+  const requestDelete = (target: { entry: FsEntry; path: string }) => {
+    if (confirmDelete) {
+      setDeleteTarget(target);
+      return;
+    }
+    void deleteEntry(target);
   };
 
   // The browser downloads through the plugin's HTTP route: streaming a file
@@ -681,7 +692,7 @@ export function RemoteBrowser({
                   className="size-6 text-muted-foreground/70 hover:text-destructive"
                   aria-label={`Delete "${entry.name}"`}
                   title={`Delete ${entry.name}`}
-                  onClick={() => setConfirmDelete({ entry, path })}
+                  onClick={() => requestDelete({ entry, path })}
                 >
                   <Icon name="Trash2" className="size-3.5" />
                 </Button>
@@ -972,7 +983,7 @@ export function RemoteBrowser({
                 Rename
               </ContextMenuItem>
               <ContextMenuItem
-                onSelect={() => setConfirmDelete(contextEntry)}
+                onSelect={() => requestDelete(contextEntry)}
               >
                 Delete
               </ContextMenuItem>
@@ -1089,16 +1100,18 @@ export function RemoteBrowser({
         onClose={() => setConfirmDownload(null)}
       />
       <ConfirmDialog
-        open={confirmDelete !== null}
-        title={`Delete ${confirmDelete?.entry.name ?? ""}?`}
+        open={deleteTarget !== null}
+        title={`Delete ${deleteTarget?.entry.name ?? ""}?`}
         description={
-          confirmDelete !== null && confirmDelete.entry.kind === "dir"
+          deleteTarget !== null && deleteTarget.entry.kind === "dir"
             ? "The whole directory and its contents will be deleted remotely. This cannot be undone."
             : "This file will be deleted remotely. This cannot be undone."
         }
         confirmLabel="Delete"
-        onConfirm={() => void deleteEntry()}
-        onClose={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          if (deleteTarget !== null) void deleteEntry(deleteTarget);
+        }}
+        onClose={() => setDeleteTarget(null)}
       />
     </div>
   );

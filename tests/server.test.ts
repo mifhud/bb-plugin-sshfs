@@ -105,22 +105,34 @@ describe("RPC", () => {
     ).rejects.toThrow(/No SSH FS config named "ghost"/);
   });
 
-  it("reports settings including session-remember duration and enableTmux (default false)", async () => {
+  it("reports settings including session-remember duration, enableTmux, and confirmDelete", async () => {
     const { harness } = await setup();
-    const result = await callRpc<{ sessionRememberSeconds: number; enableTmux: boolean }>(
-      harness,
-      "settings_get",
-      null,
-    );
-    expect(result).toEqual({ sessionRememberSeconds: 600, enableTmux: false });
+    const result = await callRpc<{
+      sessionRememberSeconds: number;
+      enableTmux: boolean;
+      confirmDelete: boolean;
+    }>(harness, "settings_get", null);
+    expect(result).toEqual({
+      sessionRememberSeconds: 600,
+      enableTmux: false,
+      confirmDelete: true,
+    });
 
-    const customized = await setup({ sessionRememberSeconds: 120, enableTmux: true });
-    const resultCustom = await callRpc<{ sessionRememberSeconds: number; enableTmux: boolean }>(
-      customized.harness,
-      "settings_get",
-      null,
-    );
-    expect(resultCustom).toEqual({ sessionRememberSeconds: 120, enableTmux: true });
+    const customized = await setup({
+      sessionRememberSeconds: 120,
+      enableTmux: true,
+      confirmDelete: false,
+    });
+    const resultCustom = await callRpc<{
+      sessionRememberSeconds: number;
+      enableTmux: boolean;
+      confirmDelete: boolean;
+    }>(customized.harness, "settings_get", null);
+    expect(resultCustom).toEqual({
+      sessionRememberSeconds: 120,
+      enableTmux: true,
+      confirmDelete: false,
+    });
   });
 
   it("gates tmux operations when enableTmux is false", async () => {
