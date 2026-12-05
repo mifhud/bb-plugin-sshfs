@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "SSH FS",
-    "description": "Mount remote directories over SSH (SFTP): browse, open, edit, and save files on a remote server as if they were local, with a `bb sshfs` CLI for agents and scripts.",
+    "description": "Mount a remote server over SSH and browse, edit, and save its files from a BB tab. Every mount shares one connection between the SSH FS page and the `bb sshfs` CLI, idle connections close after 60 seconds, and a dropped transport reconnects on the next call. The remote server needs SFTP (the OpenSSH default); no extra service or account.",
     "branding": {
       "icon": "Terminal"
     },
@@ -16,13 +16,25 @@
     "app": "./app.tsx",
     "skills": []
   },
-  "description": "Mount remote directories over SSH (SFTP) in BB: browse, open, edit, and save files on a remote server as if they were local.",
+  "bbMarketplace": {
+    "category": "file-viewers-and-editors",
+    "screenshots": [
+      "./screenshots/sshfs-browser.png",
+      "./screenshots/sshfs-editor.png",
+      "./screenshots/sshfs-context-menu.png"
+    ]
+  },
+  "description": "Mount a remote server over SSH in BB: browse, edit, and save its files over SFTP, with a `bb sshfs` CLI for agents.",
   "keywords": [
     "ssh",
     "sftp",
+    "sshfs",
     "remote",
     "filesystem",
     "mount",
+    "file-browser",
+    "remote-file-editor",
+    "ssh-client",
     "vscode-sshfs"
   ],
   "license": "MIT",
