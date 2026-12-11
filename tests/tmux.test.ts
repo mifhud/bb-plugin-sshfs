@@ -6,6 +6,7 @@ import {
   isTmuxMissing,
   isTmuxSessionGone,
   parseTmuxList,
+  sessionsForMount,
   shellQuote,
   TMUX_MISSING_MESSAGE,
   tmuxSessionNameForHost,
@@ -58,8 +59,8 @@ describe("parseTmuxList", () => {
       }),
     );
     expect(result).toEqual([
-      { name: "prod", windows: 3, attached: true, createdAt: 1700000000000, ssh: false, health: "unknown" },
-      { name: "stage", windows: 1, attached: false, createdAt: 1700000005000, ssh: false, health: "unknown" },
+      { name: "prod", windows: 3, attached: true, createdAt: 1700000000000, ssh: false, health: "unknown", mount: null },
+      { name: "stage", windows: 1, attached: false, createdAt: 1700000005000, ssh: false, health: "unknown", mount: null },
     ]);
   });
   it("marks sessions whose live pane still runs ssh", () => {
@@ -111,6 +112,51 @@ describe("parseTmuxList", () => {
     expect(() =>
       parseTmuxList(exec({ code: 1, stderr: "ambiguous session: foo" })),
     ).toThrow(/ambiguous session/);
+  });
+});
+
+describe("mount ownership tag", () => {
+  it("parses the @sshfs-mount tag from the last field", () => {
+    const result = parseTmuxList(
+      exec({
+        stdout: "prod_sess:1:0:1700000000:prod\nstage_sess:1:0:1700000005:stage\nplain:1:0:1700000010:\n",
+      }),
+    );
+    expect(result.map((session) => session.mount)).toEqual(["prod", "stage", null]);
+  });
+  it("keeps colons inside a free-form mount name", () => {
+    const result = parseTmuxList(exec({ stdout: "sess:1:0:1700000000:my:mount\n" }));
+    expect(result[0]?.mount).toBe("my:mount");
+  });
+});
+
+describe("sessionsForMount", () => {
+  const sessions = parseTmuxList(
+    exec({
+      stdout: [
+        "tagged-prod:1:0:1700000000:prod",
+        "tagged-stage:1:0:1700000005:stage",
+        "10_0_0_5:1:0:1700000010:",
+        "manual:1:0:1700000015:",
+      ].join("\n"),
+    }),
+  );
+  it("keeps only sessions tagged for the mount", () => {
+    expect(sessionsForMount(sessions, "prod", "10_0_0_5").map((s) => s.name)).toEqual([
+      "tagged-prod",
+      "10_0_0_5",
+    ]);
+    expect(sessionsForMount(sessions, "stage", "10_0_0_6").map((s) => s.name)).toEqual(["tagged-stage"]);
+  });
+  it("includes an untagged session only under its default-name mount", () => {
+    // "10_0_0_5" is the legacy default name for host 10.0.0.5: visible there,
+    // invisible under a mount whose host derives a different default.
+    expect(sessionsForMount(sessions, "other", "example_com").map((s) => s.name)).toEqual([]);
+  });
+  it("never lists untagged sessions with a non-default name", () => {
+    for (const [mount, legacy] of [["prod", "10_0_0_5"], ["stage", "10_0_0_6"]] as const) {
+      expect(sessionsForMount(sessions, mount, legacy).map((s) => s.name)).not.toContain("manual");
+    }
   });
 });
 

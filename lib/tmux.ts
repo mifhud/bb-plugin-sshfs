@@ -29,7 +29,16 @@ export interface TmuxSession {
   ssh: boolean;
   /** Coarse connection health of the session's pane (see `TmuxHealth`). */
   health: TmuxHealth;
+  /**
+   * Owning SSH FS mount name, from the session's `@sshfs-mount` user option
+   * (set by `tmux_create`). Null for sessions created before ownership
+   * tagging — or manually in tmux, outside this plugin.
+   */
+  mount: string | null;
 }
+
+/** tmux user option recording which SSH FS mount owns a session. */
+export const TMUX_MOUNT_OPTION = "@sshfs-mount";
 
 /** Result of running one command over SSH. */
 export interface TmuxExecResult {
@@ -65,7 +74,7 @@ export function isTmuxMissing(result: TmuxExecResult): boolean {
 }
 
 /**
- * Parse `tmux list-sessions -F '#{session_name}:#{session_windows}:#{session_attached}:#{session_created}'`
+ * Parse `tmux list-sessions -F '#{session_name}:#{session_windows}:#{session_attached}:#{session_created}:#{@sshfs-mount}'`
  * output, augmented with `tmux list-panes -a -F
  * '#{session_name}:#{pane_current_command}:#{pane_dead}'` when given.
  * Returns an empty list when there is no tmux server (the common first-use
@@ -96,10 +105,13 @@ export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): T
   const sessions: TmuxSession[] = [];
   for (const line of stdout.split("\n")) {
     if (line === "") continue;
-    const [name, windowsRaw, attachedRaw, createdRaw] = line.split(":");
+    // The mount name comes last and may itself contain ":" (mount names are
+    // free-form labels), so rejoin everything after the fourth field.
+    const [name, windowsRaw, attachedRaw, createdRaw, ...mountParts] = line.split(":");
     if (!name) continue;
     const windows = Number(windowsRaw);
     const created = createdRaw === undefined ? null : Number(createdRaw) * 1000;
+    const mountTag = mountParts.join(":");
     const info = paneInfo.get(name);
     const ssh = info?.ssh === true;
     const health: TmuxHealth =
@@ -117,9 +129,27 @@ export function parseTmuxList(result: TmuxExecResult, panes?: TmuxExecResult): T
       createdAt: Number.isFinite(created) ? created : null,
       ssh,
       health,
+      mount: mountTag === "" ? null : mountTag,
     });
   }
   return sessions;
+}
+
+/**
+ * Sessions belonging to one mount: those tagged with its name by
+ * `tmux_create`, plus legacy untagged sessions whose name is the mount's
+ * default (`tmuxSessionNameForHost` of its host) — those predate tagging.
+ * Untagged sessions with any other name (e.g. created manually in tmux)
+ * belong to no mount and are never listed.
+ */
+export function sessionsForMount(
+  sessions: TmuxSession[],
+  mountName: string,
+  legacyDefaultName: string,
+): TmuxSession[] {
+  return sessions.filter(
+    (session) => session.mount === mountName || (session.mount === null && session.name === legacyDefaultName),
+  );
 }
 
 /** Per-session pane signals: whether a live `ssh` pane exists and whether any pane died. */

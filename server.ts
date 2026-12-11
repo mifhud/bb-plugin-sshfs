@@ -38,7 +38,7 @@ import {
 } from "./lib/connection-file";
 import { contentDisposition, createFolderZip, downloadName } from "./lib/download";
 import { isBinaryBuffer, resolveRemote } from "./lib/paths";
-import { isTmuxMissing, isTmuxSessionGone, parseTmuxList, shellQuote, tmuxSessionNameForHost, TMUX_MISSING_MESSAGE } from "./lib/tmux";
+import { isTmuxMissing, isTmuxSessionGone, parseTmuxList, sessionsForMount, shellQuote, tmuxSessionNameForHost, TMUX_MOUNT_OPTION, TMUX_MISSING_MESSAGE } from "./lib/tmux";
 import { connectProbeReady, createConnectProbe, removeConnectProbe, runTmux, type ConnectProbe } from "./lib/tmux-server";
 import { ShellChannel, SftpManager, type MountInfo, type SftpSession } from "./lib/sftp";
 
@@ -218,6 +218,22 @@ async function capturePaneTail(session: string): Promise<string> {
     .map((line) => line.trim())
     .filter((line) => line !== "" && !line.startsWith("**") && !/^Warning: /.test(line));
   return lines.length === 0 ? "" : ` Last output: ${lines.slice(-3).join(" / ")}.`;
+}
+
+/**
+ * Whether a local tmux session belongs to `config`'s mount: its
+ * `@sshfs-mount` tag (set by `tmux_create`) matches, or — for sessions
+ * created before tagging — its name is the mount's default session name.
+ * Guards `tmux_reconnect`/`tmux_delete` so one mount's panel cannot respawn
+ * or kill another mount's session with the wrong SSH credentials.
+ */
+async function tmuxSessionBelongsToMount(session: string, config: SshFsConfig): Promise<boolean> {
+  const tag = await runTmux(["show-option", "-t", session, "-v", TMUX_MOUNT_OPTION]);
+  if (tag.code === 0) {
+    const mount = tag.stdout.trim();
+    if (mount !== "") return mount === config.name;
+  }
+  return session === tmuxSessionNameForHost(config.host);
 }
 
 export default async function plugin(bb: BbPluginApi): Promise<void> {
@@ -810,11 +826,19 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
     tmux_list: async ({ name }) => {
       const values = await settings.get();
       if (!values.enableTmux) return { sessions: [] };
+      const { configs } = await loadState();
+      const config = configs.find((candidate) => candidate.name === name);
+      if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
       const [result, panes] = await Promise.all([
-        runTmux(["list-sessions", "-F", "#{session_name}:#{session_windows}:#{session_attached}:#{session_created}"]),
+        runTmux(["list-sessions", "-F", `#{session_name}:#{session_windows}:#{session_attached}:#{session_created}:#{${TMUX_MOUNT_OPTION}}`]),
         runTmux(["list-panes", "-a", "-F", "#{session_name}:#{pane_current_command}:#{pane_dead}"]),
       ]);
-      return { sessions: parseTmuxList(result, panes) };
+      // Sessions are local and shared; only this mount's own are listed.
+      // The internal `mount` tag is consumed here and not sent to the client.
+      const sessions = sessionsForMount(parseTmuxList(result, panes), name, tmuxSessionNameForHost(config.host)).map(
+        ({ mount: _mount, ...session }) => session,
+      );
+      return { sessions };
     },
     tmux_create: async ({ name, session: requested }) => {
       const values = await settings.get();
@@ -847,6 +871,9 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
           );
         }
         await runTmux(["set-option", "-w", "-t", session, "remain-on-exit", "on"]);
+        // Tag ownership so `tmux_list` can scope sessions to this mount
+        // (all mounts share the one local tmux server).
+        await runTmux(["set-option", "-t", session, TMUX_MOUNT_OPTION, config.name]);
         const respawn = await runTmux(["respawn-pane", "-k", "-t", session, sshCmd]);
         if (respawn.code !== 0) {
           await runTmux(["kill-session", "-t", session]);
@@ -890,6 +917,9 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
           `tmux session "${session}" no longer exists. Create it again from the mounts panel.`,
         );
       }
+      if (!(await tmuxSessionBelongsToMount(session, config))) {
+        throw new Error(`tmux session "${session}" does not belong to mount "${name}".`);
+      }
       const port = config.port ?? 22;
       const secret = secrets[config.name] ?? {};
       const { sshCmd, probe } = buildTmuxSshCommand(config, secret);
@@ -898,6 +928,8 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
         // connection without recreating the session (its window layout and
         // other state survive).
         await runTmux(["set-option", "-w", "-t", session, "remain-on-exit", "on"]);
+        // Backfill the ownership tag on legacy sessions reconnected here.
+        await runTmux(["set-option", "-t", session, TMUX_MOUNT_OPTION, config.name]);
         const respawn = await runTmux(["respawn-pane", "-k", "-t", session, sshCmd]);
         if (respawn.code !== 0) {
           throw new Error(
@@ -927,6 +959,12 @@ async function openLocalTmuxTerminal(tmuxSession: string): Promise<{ sessionId: 
       const { configs } = await loadState();
       const config = configs.find((candidate) => candidate.name === name);
       if (config === undefined) throw new Error(`No SSH FS config named "${name}". Run "bb sshfs list".`);
+      // An existing session must belong to this mount; a missing one falls
+      // through to the idempotent delete below.
+      const exists = await runTmux(["has-session", "-t", session]);
+      if (exists.code === 0 && !(await tmuxSessionBelongsToMount(session, config))) {
+        throw new Error(`tmux session "${session}" does not belong to mount "${name}".`);
+      }
       const result = await runTmux(["kill-session", "-t", session]);
       if (result.code !== 0 && isTmuxSessionGone(result)) return { deleted: true };
       if (result.code !== 0) {
