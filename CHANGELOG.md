@@ -1,4 +1,18 @@
 # Changelog
+
+## 0.3.0 — 2026-12-13
+
+- **Tmux sessions scoped to their mount**: `tmux_create` now records the
+  owning mount in the `@sshfs-mount` tmux user option, and a mount's terminal
+  list shows only sessions tagged with that mount, so mounts that share the
+  local tmux server no longer respawn or kill each other's sessions. Sessions
+  created before tagging still appear under the mount whose default session
+  name (`user@host`) they carry; sessions started by hand in tmux belong to no
+  mount and are never listed. Ownership is stored by name, so renaming a
+  config does not retag its sessions.
+
+## 0.2.0 — 2026-12-05
+
 - **Optional delete confirmation**: the settings menu now has **Confirm before
   deleting files and folders** (on by default). Turn it off to delete remote
   files and folders immediately from the browser's trash button or right-click
@@ -116,7 +130,7 @@
 
   > [!WARNING]
   > Exports contain plaintext credentials — keep the file safe.
-## 0.2.0 — 2026-10-27
+
 - **Editor find & replace bar layout**: the show-replace toggle stays on the left
   before the find field whether or not replace is shown; the replace row uses a
   28px leading spacer so both fields share the same 28px start offset. The bar is a
@@ -188,8 +202,6 @@
   server), not the breadcrumb path — matching the context menu's existing
   create/rename/delete behavior. Terminal output streams via BB realtime;
   resizing the tab sends a PTY resize to keep the remote shell in sync.
-
-## 0.2.0 — 2026-10-27
 
 - **Fix remote writes**: the file mode was passed where ssh2 expects the open
   flags, so real servers rejected saves of 0644 files ("write …: not found")

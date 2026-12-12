@@ -171,7 +171,11 @@ bb sshfs disconnect prod
   alive as a dead pane. A dropped session shows **ssh down** with a
   **Reconnect** button that respawns the pane's `ssh` in place, without
   recreating the session, and a toast announces the drop while the tmux list is
-  being polled.
+  being polled. Sessions are tagged with the owning mount (`@sshfs-mount`), so
+  each mount's terminal list shows only its own; sessions created before
+  tagging still appear under the mount whose default session name they carry,
+  and sessions started by hand in tmux belong to no mount. Renaming a config
+  does not retag its sessions.
 - The page remembers each mount's session: the last directory browsed is
   restored when you come back or switch tabs, and a mount that was connected
   recently is auto-reconnected silently on return instead of forcing a manual
